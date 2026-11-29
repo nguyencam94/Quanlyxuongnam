@@ -47,10 +47,15 @@ import {
   endOfWeek, 
   startOfMonth, 
   endOfMonth, 
+  startOfQuarter,
+  endOfQuarter,
   subWeeks, 
   addWeeks, 
   subMonths, 
   addMonths, 
+  subQuarters,
+  addQuarters,
+  getQuarter,
   eachDayOfInterval, 
   isSameDay, 
   isWithinInterval, 
@@ -69,7 +74,7 @@ interface TransactionOverviewProps {
   onSwitchToActualList: (categoryFilter?: string) => void;
 }
 
-type TimePeriod = 'this_week' | 'last_week' | 'this_month' | 'last_month' | 'today' | 'all' | 'custom';
+type TimePeriod = 'all' | 'this_week' | 'last_week' | 'this_month' | 'last_month' | 'this_quarter' | 'last_quarter' | 'today' | 'custom';
 
 const PALETTE = [
   '#10b981', // Emerald
@@ -104,7 +109,7 @@ export const TransactionOverview: React.FC<TransactionOverviewProps> = ({
   onOpenAddTransaction,
   onSwitchToActualList
 }) => {
-  const [period, setPeriod] = useState<TimePeriod>('this_week');
+  const [period, setPeriod] = useState<TimePeriod>('all');
   const [customStart, setCustomStart] = useState<string>('');
   const [customEnd, setCustomEnd] = useState<string>('');
   
@@ -170,12 +175,32 @@ export const TransactionOverview: React.FC<TransactionOverviewProps> = ({
       const end = endOfMonth(baseDate);
 
       const prevStart = subMonths(start, 1);
-      const prevEnd = subMonths(end, 1);
+      const prevEnd = endOfMonth(prevStart);
 
       return {
         startDate: start,
         endDate: end,
         dateRangeLabel: `Tháng ${format(start, 'MM/yyyy')} (${format(start, 'dd/MM')} - ${format(end, 'dd/MM')})`,
+        prevStartDate: prevStart,
+        prevEndDate: prevEnd
+      };
+    }
+
+    if (period === 'this_quarter' || period === 'last_quarter') {
+      const baseDate = period === 'last_quarter'
+        ? subQuarters(now, 1 + Math.abs(periodOffset))
+        : addQuarters(now, periodOffset);
+
+      const start = startOfQuarter(baseDate);
+      const end = endOfQuarter(baseDate);
+
+      const prevStart = subQuarters(start, 1);
+      const prevEnd = endOfQuarter(prevStart);
+
+      return {
+        startDate: start,
+        endDate: end,
+        dateRangeLabel: `Quý ${getQuarter(start)}/${format(start, 'yyyy')} (${format(start, 'dd/MM')} - ${format(end, 'dd/MM')})`,
         prevStartDate: prevStart,
         prevEndDate: prevEnd
       };
@@ -286,8 +311,16 @@ export const TransactionOverview: React.FC<TransactionOverviewProps> = ({
       const diffMs = endDate.getTime() - startDate.getTime();
       return Math.max(1, Math.round(diffMs / (1000 * 60 * 60 * 24)));
     }
-    return 30;
-  }, [startDate, endDate]);
+    const timestamps = periodTransactions
+      .map(t => parseTxDate(t.date)?.getTime())
+      .filter((t): t is number => typeof t === 'number' && !isNaN(t));
+    if (timestamps.length >= 2) {
+      const minT = Math.min(...timestamps);
+      const maxT = Math.max(...timestamps);
+      return Math.max(1, Math.round((maxT - minT) / (1000 * 60 * 60 * 24)) + 1);
+    }
+    return 1;
+  }, [startDate, endDate, periodTransactions]);
 
   const avgExpensePerDay = totalExpense / daysInPeriod;
   const avgIncomePerDay = totalIncome / daysInPeriod;
@@ -338,6 +371,32 @@ export const TransactionOverview: React.FC<TransactionOverviewProps> = ({
           key: dayStr,
           label: format(d, 'dd/MM'),
           fullLabel: format(d, 'dd/MM/yyyy'),
+          Thu: income,
+          Chi: expense,
+          ChenhLech: income - expense
+        };
+      });
+    }
+
+    if ((period === 'this_quarter' || period === 'last_quarter') && startDate && endDate) {
+      // 3 months of the quarter
+      return [0, 1, 2].map(offset => {
+        const monthDate = addMonths(startDate, offset);
+        const mStart = startOfMonth(monthDate);
+        const mEnd = endOfMonth(monthDate);
+
+        const monthTxs = periodTransactions.filter(t => {
+          const tDate = parseTxDate(t.date);
+          return tDate ? isWithinInterval(tDate, { start: mStart, end: mEnd }) : false;
+        });
+
+        const income = monthTxs.filter(t => t.type === 'income').reduce((s, t) => s + (Number(t.amount) || 0), 0);
+        const expense = monthTxs.filter(t => t.type === 'expense').reduce((s, t) => s + (Number(t.amount) || 0), 0);
+
+        return {
+          key: format(mStart, 'yyyy-MM'),
+          label: `Tháng ${format(mStart, 'MM/yyyy')}`,
+          fullLabel: `Tháng ${format(mStart, 'MM/yyyy')} (${format(mStart, 'dd/MM')} - ${format(mEnd, 'dd/MM')})`,
           Thu: income,
           Chi: expense,
           ChenhLech: income - expense
@@ -590,6 +649,17 @@ export const TransactionOverview: React.FC<TransactionOverviewProps> = ({
         <div className="mt-4 pt-4 border-t border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex items-center gap-1.5 overflow-x-auto pb-2 md:pb-0 scrollbar-none -mx-1 px-1 touch-pan-x">
             <button
+              onClick={() => handlePeriodChange('all')}
+              className={cn(
+                "px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all shrink-0 min-h-[38px] active:scale-95 touch-manipulation",
+                period === 'all'
+                  ? "bg-indigo-600 text-white shadow-xs font-black"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              )}
+            >
+              Tất cả
+            </button>
+            <button
               onClick={() => handlePeriodChange('this_week')}
               className={cn(
                 "px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all shrink-0 min-h-[38px] active:scale-95 touch-manipulation",
@@ -634,6 +704,28 @@ export const TransactionOverview: React.FC<TransactionOverviewProps> = ({
               Tháng trước
             </button>
             <button
+              onClick={() => handlePeriodChange('this_quarter')}
+              className={cn(
+                "px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all shrink-0 min-h-[38px] active:scale-95 touch-manipulation",
+                period === 'this_quarter'
+                  ? "bg-indigo-600 text-white shadow-xs font-black"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              )}
+            >
+              Quý này
+            </button>
+            <button
+              onClick={() => handlePeriodChange('last_quarter')}
+              className={cn(
+                "px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all shrink-0 min-h-[38px] active:scale-95 touch-manipulation",
+                period === 'last_quarter'
+                  ? "bg-indigo-600 text-white shadow-xs font-black"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              )}
+            >
+              Quý trước
+            </button>
+            <button
               onClick={() => handlePeriodChange('today')}
               className={cn(
                 "px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all shrink-0 min-h-[38px] active:scale-95 touch-manipulation",
@@ -643,17 +735,6 @@ export const TransactionOverview: React.FC<TransactionOverviewProps> = ({
               )}
             >
               Hôm nay
-            </button>
-            <button
-              onClick={() => handlePeriodChange('all')}
-              className={cn(
-                "px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all shrink-0 min-h-[38px] active:scale-95 touch-manipulation",
-                period === 'all'
-                  ? "bg-indigo-600 text-white shadow-xs font-black"
-                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-              )}
-            >
-              Tất cả
             </button>
             <button
               onClick={() => handlePeriodChange('custom')}
@@ -668,8 +749,8 @@ export const TransactionOverview: React.FC<TransactionOverviewProps> = ({
             </button>
           </div>
 
-          {/* Stepper Buttons for Weeks/Months */}
-          {(period === 'this_week' || period === 'last_week' || period === 'this_month' || period === 'last_month' || period === 'today') && (
+          {/* Stepper Buttons for Weeks/Months/Quarters */}
+          {(period === 'this_week' || period === 'last_week' || period === 'this_month' || period === 'last_month' || period === 'this_quarter' || period === 'last_quarter' || period === 'today') && (
             <div className="flex items-center gap-1.5 self-end md:self-auto bg-slate-50 p-1 rounded-xl border border-slate-200/60">
               <button
                 onClick={handlePrevPeriod}
@@ -679,7 +760,7 @@ export const TransactionOverview: React.FC<TransactionOverviewProps> = ({
                 <ChevronLeft className="w-4 h-4" />
               </button>
               <span className="text-[11px] font-bold text-slate-600 px-2 select-none">
-                {period.includes('week') ? 'Chuyển tuần' : period.includes('month') ? 'Chuyển tháng' : 'Chuyển ngày'}
+                {period.includes('week') ? 'Chuyển tuần' : period.includes('month') ? 'Chuyển tháng' : period.includes('quarter') ? 'Chuyển quý' : 'Chuyển ngày'}
               </span>
               <button
                 onClick={handleNextPeriod}
@@ -739,7 +820,7 @@ export const TransactionOverview: React.FC<TransactionOverviewProps> = ({
             <div className="flex items-center justify-between">
               <span className="text-[10px] sm:text-xs font-black uppercase tracking-wider text-emerald-800 flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                <span className="truncate">Tổng Thu ({period === 'this_week' ? 'Tuần' : period === 'this_month' ? 'Tháng' : 'Kỳ'})</span>
+                <span className="truncate">Tổng Thu ({period === 'all' ? 'Tất cả' : period.includes('week') ? 'Tuần' : period.includes('month') ? 'Tháng' : period.includes('quarter') ? 'Quý' : period === 'today' ? 'Ngày' : 'Kỳ'})</span>
               </span>
               <span className="p-1.5 sm:p-2 bg-emerald-100 text-emerald-700 rounded-xl shrink-0">
                 <TrendingUp className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -778,7 +859,7 @@ export const TransactionOverview: React.FC<TransactionOverviewProps> = ({
             <div className="flex items-center justify-between">
               <span className="text-[10px] sm:text-xs font-black uppercase tracking-wider text-red-800 flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
-                <span className="truncate">Tổng Chi ({period === 'this_week' ? 'Tuần' : period === 'this_month' ? 'Tháng' : 'Kỳ'})</span>
+                <span className="truncate">Tổng Chi ({period === 'all' ? 'Tất cả' : period.includes('week') ? 'Tuần' : period.includes('month') ? 'Tháng' : period.includes('quarter') ? 'Quý' : period === 'today' ? 'Ngày' : 'Kỳ'})</span>
               </span>
               <span className="p-1.5 sm:p-2 bg-red-100 text-red-700 rounded-xl shrink-0">
                 <TrendingDown className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
