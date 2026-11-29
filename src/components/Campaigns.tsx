@@ -51,6 +51,7 @@ import {
 import { cn, formatCurrency } from '../lib/utils';
 import { MergeExpensesModal } from './MergeExpensesModal';
 import { DeductExpenseModal } from './DeductExpenseModal';
+import { PlanProgressRing } from './PlanProgressRing';
 
 interface CampaignsProps {
   campaigns: Campaign[];
@@ -753,26 +754,27 @@ export const Campaigns: React.FC<CampaignsProps> = ({
 
         {/* TAB 1: PLANS FOR THIS CAMPAIGN */}
         {detailTab === 'plans' && (
-          <div className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-100 shadow-xs">
-              <div>
-                <h3 className="font-extrabold text-slate-900 text-base">Nhiệm vụ & Quy trình đợt nấm</h3>
-                <p className="text-slate-500 text-xs">Các công việc khử trùng, nhập bịch phôi, rạch bịch, tưới ẩm, thu hoạch của đợt này</p>
+          <div className="space-y-3 sm:space-y-4">
+            <div className="flex items-center justify-between gap-2.5 bg-white p-3 sm:p-4 rounded-2xl border border-slate-100 shadow-xs">
+              <div className="min-w-0">
+                <h3 className="font-extrabold text-slate-900 text-sm sm:text-base truncate">Nhiệm vụ đợt nấm</h3>
+                <p className="hidden sm:block text-slate-500 text-xs">Các công việc khử trùng, nhập bịch phôi, rạch bịch, tưới ẩm, thu hoạch của đợt này</p>
               </div>
-              <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                 {metrics.plans.length === 0 && (
                   <button
                     onClick={handleAddTemplateTasks}
                     disabled={isSubmitting}
-                    className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 rounded-xl text-xs font-bold transition-all active:scale-95 touch-manipulation"
+                    className="flex items-center gap-1 px-2.5 py-2 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 rounded-xl text-xs font-bold transition-all active:scale-95 touch-manipulation whitespace-nowrap"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span>Nạp quy trình mẫu</span>
+                    <span className="hidden sm:inline">Nạp quy trình mẫu</span>
+                    <span className="sm:hidden">Mẫu</span>
                   </button>
                 )}
                 <button
                   onClick={() => setShowQuickPlanModal(true)}
-                  className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs sm:text-sm font-bold transition-all shadow-md shadow-indigo-100 active:scale-95 touch-manipulation"
+                  className="flex items-center gap-1 px-3 py-2 sm:px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs sm:text-sm font-bold transition-all shadow-sm active:scale-95 touch-manipulation whitespace-nowrap"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Thêm kế hoạch</span>
@@ -781,33 +783,33 @@ export const Campaigns: React.FC<CampaignsProps> = ({
             </div>
 
             {metrics.plans.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center space-y-3">
-                <div className="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-2xl flex items-center justify-center mx-auto">
-                  <ListTodo className="w-6 h-6" />
+              <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-6 sm:p-8 text-center space-y-2.5">
+                <div className="w-10 h-10 bg-indigo-50 text-indigo-600 rounded-xl flex items-center justify-center mx-auto">
+                  <ListTodo className="w-5 h-5" />
                 </div>
-                <h4 className="font-bold text-slate-800 text-base">Chưa có kế hoạch nào cho đợt nấm này</h4>
+                <h4 className="font-bold text-slate-800 text-sm sm:text-base">Chưa có kế hoạch nào cho đợt nấm này</h4>
                 <p className="text-slate-500 text-xs max-w-md mx-auto">
-                  Hãy lên lịch các công việc như: Vệ sinh nhà nấm, Nhập phôi, Rạch bịch, Thu hoạch hoặc bấm nút bên dưới để tạo nhanh quy trình chuẩn.
+                  Lên lịch vệ sinh nhà nấm, nhập phôi, rạch bịch, thu hoạch hoặc nạp quy trình chuẩn.
                 </p>
-                <div className="pt-2 flex justify-center gap-3">
+                <div className="pt-1 flex flex-wrap justify-center gap-2">
                   <button
                     onClick={handleAddTemplateTasks}
                     disabled={isSubmitting}
-                    className="px-4 py-2.5 bg-emerald-600 text-white rounded-xl text-xs font-bold hover:bg-emerald-700 transition-all flex items-center gap-1.5 shadow-sm"
+                    className="px-3.5 py-2 bg-emerald-600 text-white rounded-xl text-xs font-bold hover:bg-emerald-700 transition-all flex items-center gap-1.5 shadow-sm"
                   >
-                    <Sparkles className="w-4 h-4" />
-                    Tạo 4 bước quy trình chuẩn
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Tạo 4 bước chuẩn
                   </button>
                   <button
                     onClick={() => setShowQuickPlanModal(true)}
-                    className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all"
+                    className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all"
                   >
                     Tự viết kế hoạch
                   </button>
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 md:gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 sm:gap-3.5">
                 {metrics.plans.map(p => {
                   const pStart = getDateObj(p.startDate);
                   const pEnd = getDateObj(p.endDate);
@@ -818,33 +820,37 @@ export const Campaigns: React.FC<CampaignsProps> = ({
                     <div 
                       key={p.id}
                       className={cn(
-                        "bg-white rounded-2xl border p-4 shadow-xs transition-all space-y-3 relative group",
+                        "bg-white rounded-xl sm:rounded-2xl border p-3 sm:p-4 shadow-xs transition-all space-y-2.5 relative group",
                         p.status === 'done' ? "border-emerald-200 bg-emerald-50/20" : "border-slate-100 hover:border-indigo-200 hover:shadow-sm"
                       )}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-start gap-2.5 flex-1 min-w-0">
-                          <button
+                          <PlanProgressRing
+                            status={p.status}
+                            subtasks={p.subtasks}
+                            size="sm"
                             onClick={async () => {
-                              const newStatus = p.status === 'done' ? 'todo' : 'done';
-                              await updatePlan(p.id, { status: newStatus });
+                              const hasSub = Array.isArray(p.subtasks) && p.subtasks.length > 0;
+                              const allSubDone = hasSub && p.subtasks!.every(s => s.completed);
+                              const isCurrentlyDone = hasSub ? allSubDone : p.status === 'done';
+                              const newStatus = isCurrentlyDone ? 'todo' : 'done';
+                              const updates: any = { status: newStatus };
+                              if (hasSub) {
+                                updates.subtasks = p.subtasks!.map(s => ({ ...s, completed: newStatus === 'done' }));
+                              }
+                              await updatePlan(p.id, updates);
                             }}
-                            className={cn(
-                              "mt-0.5 min-w-[28px] min-h-[28px] rounded-lg flex items-center justify-center transition-all",
-                              p.status === 'done' ? "text-emerald-600 bg-emerald-50" : "text-slate-400 hover:text-indigo-600 hover:bg-slate-50"
-                            )}
-                          >
-                            {p.status === 'done' ? <CheckSquare className="w-5 h-5" /> : <Square className="w-5 h-5" />}
-                          </button>
+                          />
                           <div className="min-w-0 flex-1">
                             <h4 className={cn(
-                              "font-bold text-sm text-slate-900 leading-snug",
+                              "font-bold text-[13.5px] sm:text-sm text-slate-900 leading-snug line-clamp-2",
                               p.status === 'done' && "line-through text-slate-500"
                             )}>
                               {p.title}
                             </h4>
                             {p.description && (
-                              <p className="text-xs text-slate-500 line-clamp-2 mt-1">
+                              <p className="text-[11px] sm:text-xs text-slate-500 line-clamp-1 mt-0.5">
                                 {p.description}
                               </p>
                             )}
@@ -852,7 +858,7 @@ export const Campaigns: React.FC<CampaignsProps> = ({
                         </div>
 
                         <span className={cn(
-                          "text-[10px] font-black uppercase px-2 py-0.5 rounded-full shrink-0",
+                          "text-[10px] font-bold px-2 py-0.5 rounded-md shrink-0 whitespace-nowrap",
                           p.status === 'done' ? "bg-emerald-100 text-emerald-800" :
                           p.status === 'in-progress' ? "bg-blue-100 text-blue-800" :
                           "bg-slate-100 text-slate-600"
@@ -861,25 +867,26 @@ export const Campaigns: React.FC<CampaignsProps> = ({
                         </span>
                       </div>
 
-                      {/* Dates: Green dot for start date, Red dot for deadline */}
-                      <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600 flex-wrap gap-2">
-                        <div className="flex items-center gap-3">
+                      {/* Dates & Subtasks summary */}
+                      <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 flex-wrap gap-1.5">
+                        <div className="flex items-center gap-2 tabular-nums">
                           {pStart && (
-                            <span className="flex items-center gap-1.5 font-medium text-slate-700">
-                              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0 shadow-xs ring-1 ring-emerald-300"></span>
-                              <span>Bắt đầu: {format(pStart, 'dd/MM HH:mm')}</span>
+                            <span className="inline-flex items-center gap-1 font-medium text-slate-600">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
+                              <span>{format(pStart, 'dd/MM HH:mm')}</span>
                             </span>
                           )}
+                          {pStart && pEnd && <span className="text-slate-300">→</span>}
                           {pEnd && (
-                            <span className="flex items-center gap-1.5 font-medium text-slate-700">
-                              <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0 shadow-xs ring-1 ring-rose-300"></span>
-                              <span>Hạn chót: {format(pEnd, 'dd/MM HH:mm')}</span>
+                            <span className="inline-flex items-center gap-1 font-semibold text-rose-700">
+                              <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0"></span>
+                              <span>{format(pEnd, 'dd/MM HH:mm')}</span>
                             </span>
                           )}
                         </div>
 
                         {totalSub > 0 && (
-                          <span className="text-[11px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">
+                          <span className="font-bold text-indigo-600 tabular-nums">
                             {doneSub}/{totalSub} việc con
                           </span>
                         )}
@@ -887,19 +894,26 @@ export const Campaigns: React.FC<CampaignsProps> = ({
 
                       {/* Subtasks checklist preview */}
                       {p.subtasks && p.subtasks.length > 0 && (
-                        <div className="space-y-1 bg-slate-50 p-2.5 rounded-xl text-xs">
+                        <div className="space-y-1 bg-slate-50/80 p-2 rounded-xl text-xs">
                           {p.subtasks.map((st, sIdx) => (
                             <div 
                               key={st.id || sIdx}
                               onClick={async () => {
                                 const nextSubtasks = [...p.subtasks!];
                                 nextSubtasks[sIdx] = { ...st, completed: !st.completed };
-                                await updatePlan(p.id, { subtasks: nextSubtasks });
+                                const doneCount = nextSubtasks.filter(s => s.completed).length;
+                                const nextStatus =
+                                  nextSubtasks.length > 0 && doneCount === nextSubtasks.length
+                                    ? 'done'
+                                    : doneCount > 0
+                                      ? 'in-progress'
+                                      : 'todo';
+                                await updatePlan(p.id, { subtasks: nextSubtasks, status: nextStatus });
                               }}
-                              className="flex items-center gap-2 cursor-pointer hover:text-indigo-600 select-none py-0.5"
+                              className="flex items-center gap-2 cursor-pointer hover:text-indigo-600 select-none py-1 px-1 rounded-lg active:bg-slate-100"
                             >
                               <div className={cn(
-                                "w-3.5 h-3.5 rounded border flex items-center justify-center transition-all",
+                                "w-4 h-4 rounded border flex items-center justify-center transition-all shrink-0",
                                 st.completed ? "bg-emerald-500 border-emerald-500 text-white" : "border-slate-300 bg-white"
                               )}>
                                 {st.completed && <CheckCircle2 className="w-3 h-3" />}

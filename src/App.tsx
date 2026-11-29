@@ -120,6 +120,7 @@ import { TransactionOverview } from './components/TransactionOverview';
 import { Campaigns } from './components/Campaigns';
 import { MergeExpensesModal } from './components/MergeExpensesModal';
 import { DeductExpenseModal } from './components/DeductExpenseModal';
+import { PlanProgressRing } from './components/PlanProgressRing';
 
 // --- Types ---
 type Tab = 'dashboard' | 'campaigns' | 'plans' | 'transactions' | 'orders' | 'workers';
@@ -144,13 +145,13 @@ const CountdownTimer = ({ targetDate }: { targetDate: Date }) => {
   }, [targetDate]);
 
   return (
-    <div className={cn(
-      "flex items-center gap-1 text-xs font-medium px-2 py-1 rounded-lg",
+    <span className={cn(
+      "inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md whitespace-nowrap shrink-0 tabular-nums",
       timeLeft === 'Đã quá hạn' ? "bg-red-50 text-red-600" : "bg-indigo-50 text-indigo-600"
     )}>
-      <Clock className="w-3 h-3" />
-      {timeLeft}
-    </div>
+      <Clock className="w-3 h-3 shrink-0" />
+      <span>{timeLeft}</span>
+    </span>
   );
 };
 
@@ -176,7 +177,7 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [inlineSubtask, setInlineSubtask] = useState('');
   const [planToExtend, setPlanToExtend] = useState<any | null>(null);
-  const [listStatusFilter, setListStatusFilter] = useState<'all' | 'todo' | 'in-progress' | 'done' | 'overdue'>('all');
+  const [listStatusFilter, setListStatusFilter] = useState<'all' | 'todo' | 'in-progress' | 'done' | 'overdue'>('todo');
   const [listSearch, setListSearch] = useState('');
 
   const getPlanStartDate = (plan: any): Date | null => {
@@ -357,10 +358,13 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
   };
 
   const togglePlanStatus = async (plan: any) => {
-    const newStatus = plan.status === 'done' ? 'todo' : 'done';
+    const hasSubtasks = Array.isArray(plan.subtasks) && plan.subtasks.length > 0;
+    const allSubDone = hasSubtasks && plan.subtasks.every((st: any) => st.completed);
+    const isCurrentlyDone = hasSubtasks ? allSubDone : plan.status === 'done';
+    const newStatus = isCurrentlyDone ? 'todo' : 'done';
     const updates: any = { status: newStatus };
-    if (newStatus === 'done' && plan.subtasks && plan.subtasks.length > 0) {
-      updates.subtasks = plan.subtasks.map((st: any) => ({ ...st, completed: true }));
+    if (hasSubtasks) {
+      updates.subtasks = plan.subtasks.map((st: any) => ({ ...st, completed: newStatus === 'done' }));
     }
     await updatePlan(plan.id, updates);
   };
@@ -369,12 +373,14 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
     const updatedSubtasks = plan.subtasks.map((st: any) => 
       st.id === subtaskId ? { ...st, completed: !st.completed } : st
     );
-    const allCompleted = updatedSubtasks.length > 0 && updatedSubtasks.every((st: any) => st.completed);
+    const doneCount = updatedSubtasks.filter((st: any) => st.completed).length;
     const updates: any = { subtasks: updatedSubtasks };
-    if (allCompleted && plan.status !== 'done') {
+    if (updatedSubtasks.length > 0 && doneCount === updatedSubtasks.length) {
       updates.status = 'done';
-    } else if (!allCompleted && plan.status === 'done') {
+    } else if (doneCount > 0) {
       updates.status = 'in-progress';
+    } else {
+      updates.status = 'todo';
     }
     await updatePlan(plan.id, updates);
   };
@@ -398,31 +404,38 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
     const updatedSubtasks = plan.subtasks.map((st: any) => 
       st.id === subtaskId ? { ...st, completed: !st.completed } : st
     );
-    const allCompleted = updatedSubtasks.length > 0 && updatedSubtasks.every((st: any) => st.completed);
+    const doneCount = updatedSubtasks.filter((st: any) => st.completed).length;
     const updates: any = { subtasks: updatedSubtasks };
-    if (allCompleted && plan.status !== 'done') {
+    if (updatedSubtasks.length > 0 && doneCount === updatedSubtasks.length) {
       updates.status = 'done';
-    } else if (!allCompleted && plan.status === 'done') {
+    } else if (doneCount > 0) {
       updates.status = 'in-progress';
+    } else {
+      updates.status = 'todo';
     }
     await updatePlan(plan.id, updates);
   };
 
   const handleRemoveSubtaskDetail = async (plan: any, subtaskId: string) => {
     const updatedSubtasks = plan.subtasks.filter((st: any) => st.id !== subtaskId);
-    const allCompleted = updatedSubtasks.length > 0 && updatedSubtasks.every((st: any) => st.completed);
+    const doneCount = updatedSubtasks.filter((st: any) => st.completed).length;
     const updates: any = { subtasks: updatedSubtasks };
-    if (allCompleted && plan.status !== 'done') {
+    if (updatedSubtasks.length > 0 && doneCount === updatedSubtasks.length) {
       updates.status = 'done';
+    } else if (doneCount > 0 && plan.status === 'todo') {
+      updates.status = 'in-progress';
     }
     await updatePlan(plan.id, updates);
   };
 
   const handleTogglePlanStatusDetail = async (plan: any) => {
-    const newStatus = plan.status === 'done' ? 'todo' : 'done';
+    const hasSubtasks = Array.isArray(plan.subtasks) && plan.subtasks.length > 0;
+    const allSubDone = hasSubtasks && plan.subtasks.every((st: any) => st.completed);
+    const isCurrentlyDone = hasSubtasks ? allSubDone : plan.status === 'done';
+    const newStatus = isCurrentlyDone ? 'todo' : 'done';
     const updates: any = { status: newStatus };
-    if (newStatus === 'done' && plan.subtasks && plan.subtasks.length > 0) {
-      updates.subtasks = plan.subtasks.map((st: any) => ({ ...st, completed: true }));
+    if (hasSubtasks) {
+      updates.subtasks = plan.subtasks.map((st: any) => ({ ...st, completed: newStatus === 'done' }));
     }
     await updatePlan(plan.id, updates);
   };
@@ -446,6 +459,21 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
     });
   }, [plans, listStatusFilter, listSearch]);
 
+  const statusCounts = useMemo(() => {
+    let todo = 0;
+    let inProgress = 0;
+    let done = 0;
+    let overdue = 0;
+    for (const p of plans) {
+      if (p.status === 'todo') todo++;
+      else if (p.status === 'in-progress') inProgress++;
+      else if (p.status === 'done') done++;
+      const pEnd = getPlanEndDate(p);
+      if (pEnd && isPast(pEnd) && p.status !== 'done') overdue++;
+    }
+    return { todo, inProgress, done, overdue, all: plans.length };
+  }, [plans]);
+
   // Find active selected plan
   const activePlan = plans.find(p => p.id === selectedPlanId);
 
@@ -460,34 +488,34 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
     const extensionCount = activePlan.extensionCount || (activePlan.extensions?.length || 0);
 
     return (
-      <div className="space-y-4 md:space-y-6 animate-in fade-in duration-300">
+      <div className="space-y-3 sm:space-y-5 animate-in fade-in duration-300">
         {/* Back & Actions Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-100 shadow-xs md:bg-transparent md:p-0 md:border-none md:shadow-none">
+        <div className="flex items-center justify-between gap-2 bg-white p-2.5 sm:p-0 rounded-2xl border border-slate-100 sm:border-none shadow-xs sm:shadow-none sm:bg-transparent">
           <button 
             onClick={() => setSelectedPlanId(null)}
-            className="flex items-center gap-2 text-slate-700 hover:text-indigo-600 font-bold transition-all px-3 py-2 bg-slate-100 hover:bg-slate-200 rounded-xl text-xs sm:text-sm self-start min-h-[44px] active:scale-95 touch-manipulation"
+            className="flex items-center gap-1.5 text-slate-700 hover:text-indigo-600 font-bold transition-all px-3 py-2 bg-slate-100 hover:bg-slate-200 rounded-xl text-xs sm:text-sm min-h-[40px] active:scale-95 touch-manipulation shrink-0"
           >
-            <ArrowLeft className="w-4 h-4 md:w-5 md:h-5" />
+            <ArrowLeft className="w-4 h-4" />
             <span>Quay lại</span>
           </button>
-          <div className="grid grid-cols-3 sm:flex items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <button 
               onClick={() => setPlanToExtend(activePlan)}
-              className="flex items-center justify-center gap-1 px-2.5 py-2.5 sm:px-4 sm:py-2 bg-amber-50 text-amber-800 font-bold hover:bg-amber-100 rounded-xl transition-all text-xs md:text-sm border border-amber-200 active:scale-95 min-h-[44px] touch-manipulation"
+              className="flex items-center justify-center gap-1 px-2.5 py-2 sm:px-3.5 bg-amber-50 text-amber-800 font-bold hover:bg-amber-100 rounded-xl transition-all text-xs sm:text-sm border border-amber-200 active:scale-95 min-h-[40px] touch-manipulation whitespace-nowrap"
             >
               <CalendarClock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-              <span className="truncate">Gia hạn {extensionCount > 0 ? `(${extensionCount + 1})` : ''}</span>
+              <span>Gia hạn{extensionCount > 0 ? ` (${extensionCount + 1})` : ''}</span>
             </button>
             <button 
               onClick={() => setEditingPlan(activePlan)}
-              className="flex items-center justify-center gap-1 px-2.5 py-2.5 sm:px-4 sm:py-2 bg-indigo-50 text-indigo-700 font-bold hover:bg-indigo-100 rounded-xl transition-all text-xs md:text-sm active:scale-95 min-h-[44px] touch-manipulation"
+              className="flex items-center justify-center gap-1 px-2.5 py-2 sm:px-3.5 bg-indigo-50 text-indigo-700 font-bold hover:bg-indigo-100 rounded-xl transition-all text-xs sm:text-sm active:scale-95 min-h-[40px] touch-manipulation whitespace-nowrap"
             >
               <Edit2 className="w-3.5 h-3.5 shrink-0" />
               <span>Sửa</span>
             </button>
             <button 
               onClick={() => setPlanToDelete(activePlan.id)}
-              className="flex items-center justify-center gap-1 px-2.5 py-2.5 sm:px-4 sm:py-2 bg-red-50 text-red-600 font-bold hover:bg-red-100 rounded-xl transition-all text-xs md:text-sm active:scale-95 min-h-[44px] touch-manipulation"
+              className="flex items-center justify-center gap-1 px-2.5 py-2 sm:px-3.5 bg-red-50 text-red-600 font-bold hover:bg-red-100 rounded-xl transition-all text-xs sm:text-sm active:scale-95 min-h-[40px] touch-manipulation whitespace-nowrap"
             >
               <Trash2 className="w-3.5 h-3.5 shrink-0" />
               <span>Xóa</span>
@@ -559,24 +587,21 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
           </div>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 md:gap-8">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 sm:gap-6 md:gap-8">
           {/* Left Column: Detail card */}
-          <div className="lg:col-span-2 space-y-4 md:space-y-6">
-            <div className="bg-white rounded-2xl md:rounded-3xl border border-slate-100 shadow-sm p-4 md:p-8 space-y-4 md:space-y-6">
+          <div className="lg:col-span-2 space-y-3.5 sm:space-y-5">
+            <div className="bg-white rounded-2xl md:rounded-3xl border border-slate-100 shadow-sm p-3.5 sm:p-6 md:p-8 space-y-3.5 sm:space-y-5">
               <div className="flex items-start gap-3 md:gap-4">
-                <button 
+                <PlanProgressRing
+                  status={activePlan.status}
+                  subtasks={activePlan.subtasks}
+                  size="lg"
                   onClick={() => handleTogglePlanStatusDetail(activePlan)}
-                  className={cn(
-                    "min-w-[44px] min-h-[44px] flex items-center justify-center -ml-2 -mt-1 p-2 rounded-xl transition-transform active:scale-90 touch-manipulation shrink-0",
-                    activePlan.status === 'done' ? "text-emerald-500" : "text-slate-300 hover:text-indigo-500"
-                  )}
-                >
-                  {activePlan.status === 'done' ? <CheckSquare className="w-6 h-6 md:w-7 md:h-7" /> : <Square className="w-6 h-6 md:w-7 md:h-7" />}
-                </button>
+                />
                 <div className="flex-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mb-1">
                     <span className={cn(
-                      "text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full",
+                      "text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md",
                       activePlan.status === 'done' ? "bg-emerald-50 text-emerald-700" :
                       activePlan.status === 'in-progress' ? "bg-blue-50 text-blue-700" :
                       "bg-slate-100 text-slate-500"
@@ -585,14 +610,14 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                     </span>
                     {activePlanEndDate && <CountdownTimer targetDate={activePlanEndDate} />}
                     {extensionCount > 0 && (
-                      <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 flex items-center gap-1">
-                        <RotateCcw className="w-2.5 h-2.5" />
-                        Đã gia hạn lần {extensionCount}
+                      <span className="text-[11px] font-bold text-amber-700 inline-flex items-center gap-1">
+                        <RotateCcw className="w-3 h-3 text-amber-600" />
+                        Gia hạn lần {extensionCount}
                       </span>
                     )}
                   </div>
                   <h1 className={cn(
-                    "text-xl md:text-2xl font-black text-slate-900 leading-snug break-words",
+                    "text-lg sm:text-xl md:text-2xl font-black text-slate-900 leading-snug break-words",
                     activePlan.status === 'done' && "line-through text-slate-400"
                   )}>
                     {activePlan.title}
@@ -601,13 +626,13 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
               </div>
 
               {/* Description Section */}
-              <div className="border-t border-slate-50 pt-4 md:pt-6">
-                <h3 className="text-xs md:text-sm font-extrabold text-slate-500 uppercase tracking-wider mb-2 md:mb-3 flex items-center gap-1.5">
-                  <ListTodo className="w-3.5 h-3.5 md:w-4 md:h-4 text-indigo-500" />
+              <div className="border-t border-slate-100 pt-3 sm:pt-5">
+                <h3 className="text-xs font-extrabold text-slate-500 uppercase tracking-wider mb-1.5 sm:mb-2 flex items-center gap-1.5">
+                  <ListTodo className="w-3.5 h-3.5 text-indigo-500" />
                   <span>Mô tả chi tiết</span>
                 </h3>
-                <div className="bg-slate-50/50 rounded-xl md:rounded-2xl p-4 md:p-5 border border-slate-100/50 min-h-[80px]">
-                  <p className="text-sm md:text-base text-slate-700 whitespace-pre-line leading-relaxed">
+                <div className="bg-slate-50/60 rounded-xl p-3 sm:p-4 border border-slate-100">
+                  <p className="text-xs sm:text-sm md:text-base text-slate-700 whitespace-pre-line leading-relaxed">
                     {activePlan.description || "Không có mô tả chi tiết."}
                   </p>
                 </div>
@@ -615,14 +640,14 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
 
               {/* Subtasks Progress Bar */}
               {totalSubtasks > 0 && (
-                <div className="border-t border-slate-50 pt-4 md:pt-6 space-y-1.5">
-                  <div className="flex items-center justify-between text-xs md:text-sm">
+                <div className="border-t border-slate-100 pt-3 sm:pt-5 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs sm:text-sm">
                     <span className="font-bold text-slate-700">Tiến độ hạng mục con</span>
-                    <span className="font-extrabold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-lg">
+                    <span className="font-extrabold text-indigo-600 tabular-nums">
                       {completedSubtasks}/{totalSubtasks} ({completionPercentage}%)
                     </span>
                   </div>
-                  <div className="w-full bg-slate-100 h-2.5 md:h-3 rounded-full overflow-hidden">
+                  <div className="w-full bg-slate-100 h-2 md:h-2.5 rounded-full overflow-hidden">
                     <div 
                       className="bg-indigo-600 h-full rounded-full transition-all duration-500" 
                       style={{ width: `${completionPercentage}%` }}
@@ -633,10 +658,10 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
             </div>
 
             {/* Inline Subtasks List Section */}
-            <div className="bg-white rounded-2xl md:rounded-3xl border border-slate-100 shadow-sm p-4 md:p-8 space-y-4 md:space-y-6">
+            <div className="bg-white rounded-2xl md:rounded-3xl border border-slate-100 shadow-sm p-3.5 sm:p-6 md:p-8 space-y-3 sm:space-y-5">
               <div>
-                <h3 className="text-base md:text-lg font-black text-slate-900 mb-0.5">Các hạng mục con</h3>
-                <p className="text-slate-500 text-xs md:text-sm">Quản lý và cập nhật tiến độ các hạng mục nhỏ trực tiếp</p>
+                <h3 className="text-sm sm:text-base md:text-lg font-black text-slate-900">Các hạng mục con</h3>
+                <p className="text-slate-500 text-xs sm:text-sm hidden sm:block">Quản lý và cập nhật tiến độ các hạng mục nhỏ trực tiếp</p>
               </div>
 
               {/* Quick add subtask form */}
@@ -654,26 +679,26 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                   value={inlineSubtask}
                   onChange={(e) => setInlineSubtask(e.target.value)}
                   placeholder="Thêm hạng mục con mới..."
-                  className="flex-1 px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-xl border border-slate-200 text-base sm:text-sm focus:ring-2 focus:ring-indigo-500 outline-none transition-all min-h-[44px]"
+                  className="flex-1 px-3 py-2 sm:px-4 sm:py-2.5 rounded-xl border border-slate-200 text-base sm:text-sm focus:ring-2 focus:ring-indigo-500 outline-none transition-all min-h-[42px]"
                 />
                 <button 
                   type="submit" 
-                  className="px-4 py-2.5 sm:px-5 sm:py-3 bg-indigo-600 text-white rounded-xl font-bold hover:bg-indigo-700 transition-all shadow-md shadow-indigo-100 flex items-center gap-1.5 text-xs sm:text-sm shrink-0 min-h-[44px] active:scale-95 touch-manipulation"
+                  className="px-3.5 py-2 sm:px-4 bg-indigo-600 text-white rounded-xl font-bold hover:bg-indigo-700 transition-all shadow-sm flex items-center gap-1 text-xs sm:text-sm shrink-0 min-h-[42px] active:scale-95 touch-manipulation"
                 >
                   <Plus className="w-4 h-4" /> <span>Thêm</span>
                 </button>
               </form>
 
               {/* List of subtasks */}
-              <div className="space-y-2">
+              <div className="space-y-1.5 sm:space-y-2">
                 {activePlan.subtasks && activePlan.subtasks.length > 0 ? (
                   activePlan.subtasks.map((st: any) => (
-                    <div key={st.id} className="flex items-center justify-between p-3 sm:p-4 bg-slate-50/70 rounded-xl md:rounded-2xl border border-slate-100 hover:bg-slate-50 transition-all group">
-                      <div className="flex items-center gap-2 flex-1 min-w-0 pr-2">
+                    <div key={st.id} className="flex items-center justify-between px-2.5 py-1.5 sm:p-3 bg-slate-50/70 rounded-xl border border-slate-100 hover:bg-slate-50 transition-all">
+                      <div className="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-0 pr-1">
                         <button 
                           onClick={() => handleToggleSubtaskDetail(activePlan, st.id)}
                           className={cn(
-                            "min-w-[44px] min-h-[44px] flex items-center justify-center -ml-2 p-2 rounded-xl transition-transform active:scale-90 touch-manipulation shrink-0",
+                            "min-w-[40px] min-h-[40px] flex items-center justify-center -ml-1 p-1.5 rounded-xl transition-transform active:scale-90 touch-manipulation shrink-0",
                             st.completed ? "text-emerald-500" : "text-slate-300 hover:text-indigo-500"
                           )}
                         >
@@ -690,7 +715,7 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                       </div>
                       <button 
                         onClick={() => handleRemoveSubtaskDetail(activePlan, st.id)}
-                        className="min-w-[40px] min-h-[40px] flex items-center justify-center p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all shrink-0 active:scale-95 touch-manipulation"
+                        className="min-w-[36px] min-h-[36px] flex items-center justify-center p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all shrink-0 active:scale-95 touch-manipulation"
                         title="Xóa hạng mục này"
                       >
                         <Trash className="w-4 h-4" />
@@ -698,8 +723,8 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                     </div>
                   ))
                 ) : (
-                  <div className="text-center py-6 md:py-8 bg-slate-50/30 rounded-xl md:rounded-2xl border border-dashed border-slate-200">
-                    <p className="text-slate-400 text-xs md:text-sm">Chưa có hạng mục con nào. Hãy thêm ở trên.</p>
+                  <div className="text-center py-5 sm:py-8 bg-slate-50/30 rounded-xl border border-dashed border-slate-200">
+                    <p className="text-slate-400 text-xs sm:text-sm">Chưa có hạng mục con nào. Hãy thêm ở trên.</p>
                   </div>
                 )}
               </div>
@@ -1099,21 +1124,21 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
   });
 
   return (
-    <div className="space-y-4 md:space-y-6">
+    <div className="space-y-3 sm:space-y-5">
       {/* Header & Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
         <div>
-          <h2 className="text-xl md:text-2xl font-black text-slate-900 tracking-tight">Kế hoạch làm việc</h2>
-          <p className="text-slate-500 text-xs md:text-sm mt-0.5">Lên lịch theo dõi nhiệm vụ theo cuốn lịch hoặc danh sách</p>
+          <h2 className="text-lg sm:text-xl md:text-2xl font-black text-slate-900 tracking-tight">Kế hoạch làm việc</h2>
+          <p className="hidden sm:block text-slate-500 text-xs md:text-sm mt-0.5">Lên lịch theo dõi nhiệm vụ theo cuốn lịch hoặc danh sách</p>
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-start">
           {/* View Mode Toggle Switch */}
-          <div className="flex-1 sm:flex-initial flex bg-slate-200/70 p-1 rounded-2xl shadow-inner border border-slate-200/50">
+          <div className="flex-1 sm:flex-initial flex bg-slate-200/70 p-1 rounded-xl sm:rounded-2xl shadow-inner border border-slate-200/50">
             <button 
               onClick={() => setViewMode('calendar')}
               className={cn(
-                "flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all min-h-[40px] active:scale-95 touch-manipulation",
+                "flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-lg sm:rounded-xl text-xs sm:text-sm font-bold transition-all min-h-[36px] sm:min-h-[40px] active:scale-95 touch-manipulation whitespace-nowrap",
                 viewMode === 'calendar' 
                   ? "bg-white text-indigo-700 shadow-sm" 
                   : "text-slate-600 hover:text-slate-900"
@@ -1125,7 +1150,7 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
             <button 
               onClick={() => setViewMode('list')}
               className={cn(
-                "flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all min-h-[40px] active:scale-95 touch-manipulation",
+                "flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-lg sm:rounded-xl text-xs sm:text-sm font-bold transition-all min-h-[36px] sm:min-h-[40px] active:scale-95 touch-manipulation whitespace-nowrap",
                 viewMode === 'list' 
                   ? "bg-white text-indigo-700 shadow-sm" 
                   : "text-slate-600 hover:text-slate-900"
@@ -1138,37 +1163,36 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
 
           <button 
             onClick={() => openAddModalForDate(selectedDate)}
-            className="flex items-center justify-center gap-1.5 px-4 py-2.5 bg-indigo-600 text-white rounded-xl text-xs sm:text-sm font-bold hover:bg-indigo-700 transition-all shadow-md shadow-indigo-100 shrink-0 min-h-[44px] active:scale-95 touch-manipulation"
+            className="flex items-center justify-center gap-1.5 px-3.5 py-2 sm:px-4 sm:py-2.5 bg-indigo-600 text-white rounded-xl text-xs sm:text-sm font-bold hover:bg-indigo-700 transition-all shadow-sm shrink-0 min-h-[44px] active:scale-95 touch-manipulation whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
-            <span className="hidden xs:inline">Thêm nhiệm vụ</span>
-            <span className="xs:hidden">Thêm mới</span>
+            <span>Thêm mới</span>
           </button>
         </div>
       </div>
 
       {/* CALENDAR VIEW */}
       {viewMode === 'calendar' && (
-        <div className="space-y-4 md:space-y-6">
+        <div className="space-y-3 sm:space-y-5">
           {/* Calendar Book Component */}
-          <div className="bg-white rounded-2xl md:rounded-3xl border border-slate-100 shadow-sm p-4 md:p-6">
+          <div className="bg-white rounded-2xl md:rounded-3xl border border-slate-100 shadow-sm p-3 sm:p-5 md:p-6">
             {/* Calendar Navigation & Month Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 pb-3 sm:mb-5 sm:pb-4 border-b border-slate-100">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 mb-2.5 pb-2.5 sm:mb-4 sm:pb-3.5 border-b border-slate-100">
               <div className="flex items-center justify-between sm:justify-start gap-1 sm:gap-2 w-full sm:w-auto">
                 <div className="flex items-center gap-0.5 sm:gap-1">
                   <button 
                     onClick={() => setCurrentMonth(subMonths(currentMonth, 1))}
-                    className="min-w-[44px] min-h-[44px] flex items-center justify-center p-2 hover:bg-slate-100 rounded-xl transition-all text-slate-700 active:scale-95 touch-manipulation"
+                    className="min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] flex items-center justify-center p-1.5 hover:bg-slate-100 rounded-xl transition-all text-slate-700 active:scale-95 touch-manipulation"
                     title="Tháng trước"
                   >
                     <ChevronLeft className="w-5 h-5" />
                   </button>
-                  <h3 className="text-base sm:text-xl font-black text-slate-900 capitalize text-center px-1 truncate min-w-[130px] sm:min-w-[180px]">
+                  <h3 className="text-sm sm:text-xl font-black text-slate-900 capitalize text-center px-1 truncate min-w-[120px] sm:min-w-[180px]">
                     {format(currentMonth, 'MMMM yyyy', { locale: vi })}
                   </h3>
                   <button 
                     onClick={() => setCurrentMonth(addMonths(currentMonth, 1))}
-                    className="min-w-[44px] min-h-[44px] flex items-center justify-center p-2 hover:bg-slate-100 rounded-xl transition-all text-slate-700 active:scale-95 touch-manipulation"
+                    className="min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] flex items-center justify-center p-1.5 hover:bg-slate-100 rounded-xl transition-all text-slate-700 active:scale-95 touch-manipulation"
                     title="Tháng sau"
                   >
                     <ChevronRight className="w-5 h-5" />
@@ -1180,40 +1204,37 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                     setCurrentMonth(today);
                     setSelectedDate(today);
                   }}
-                  className="px-3 py-2 text-xs font-bold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 rounded-xl transition-all active:scale-95 shrink-0 min-h-[40px] touch-manipulation"
+                  className="px-2.5 py-1.5 text-xs font-bold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 rounded-lg sm:rounded-xl transition-all active:scale-95 shrink-0 min-h-[36px] touch-manipulation"
                 >
                   Hôm nay
                 </button>
               </div>
 
-              <div className="flex items-center justify-between sm:justify-start gap-2.5 text-xs text-slate-500">
-                <div className="flex items-center gap-1.5 font-semibold text-slate-700">
-                  <span className="px-2 py-0.5 bg-indigo-50 text-indigo-700 font-bold rounded-lg border border-indigo-100 text-[11px] sm:text-xs">
-                    {currentMonthPlans.length} kế hoạch
-                  </span>
-                  <span className="text-[11px] sm:text-xs">trong tháng</span>
-                </div>
+              <div className="flex items-center justify-between sm:justify-start gap-2.5 text-[11px] sm:text-xs text-slate-500">
+                <span className="font-bold text-slate-700 tabular-nums">
+                  {currentMonthPlans.length} kế hoạch trong tháng
+                </span>
                 {/* Legend: Chấm xanh = Bắt đầu, Chấm đỏ = Đến hạn */}
-                <div className="flex items-center gap-2 sm:border-l sm:border-slate-200 sm:pl-3 text-[11px] flex-wrap">
-                  <span className="flex items-center gap-1.5 font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-200">
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0 shadow-xs ring-1 ring-emerald-300"></span>
-                    <span>Bắt đầu mục tiêu</span>
+                <div className="flex items-center gap-2.5 sm:border-l sm:border-slate-200 sm:pl-3 text-[11px]">
+                  <span className="flex items-center gap-1 font-semibold text-emerald-700">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
+                    <span>Bắt đầu</span>
                   </span>
-                  <span className="flex items-center gap-1.5 font-bold text-rose-800 bg-rose-50 px-2 py-0.5 rounded-lg border border-rose-200">
-                    <span className="w-2.5 h-2.5 rounded-full bg-rose-500 shrink-0 shadow-xs ring-1 ring-rose-300"></span>
-                    <span>Đến hạn mục tiêu</span>
+                  <span className="flex items-center gap-1 font-semibold text-rose-700">
+                    <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0"></span>
+                    <span>Đến hạn</span>
                   </span>
                 </div>
               </div>
             </div>
 
             {/* Weekday Names Header */}
-            <div className="grid grid-cols-7 gap-1 md:gap-2 mb-2">
+            <div className="grid grid-cols-7 gap-1 md:gap-2 mb-1 sm:mb-2">
               {['Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'Chủ nhật'].map((dayName, idx) => (
                 <div 
                   key={dayName} 
                   className={cn(
-                    "text-center py-1 text-[10px] sm:text-xs font-bold uppercase tracking-wider",
+                    "text-center py-0.5 sm:py-1 text-[10px] sm:text-xs font-bold uppercase tracking-wider",
                     idx >= 5 ? "text-amber-600" : "text-slate-500"
                   )}
                 >
@@ -1238,7 +1259,7 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                     key={day.toISOString()}
                     onClick={() => setSelectedDate(day)}
                     className={cn(
-                      "min-h-[64px] sm:min-h-[85px] md:min-h-[105px] rounded-xl md:rounded-2xl border p-1.5 sm:p-2 flex flex-col justify-between cursor-pointer transition-all duration-200 group relative select-none",
+                      "min-h-[46px] sm:min-h-[85px] md:min-h-[105px] rounded-lg sm:rounded-xl md:rounded-2xl border p-1 sm:p-2 flex flex-col justify-between cursor-pointer transition-all duration-200 group relative select-none",
                       isSelected 
                         ? "border-indigo-600 bg-indigo-50/70 ring-2 ring-indigo-500/20 shadow-sm z-10" 
                         : isCurrentMonth 
@@ -1247,14 +1268,14 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                     )}
                   >
                     {/* Top Row: Date number & Quick Add button */}
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-center sm:justify-between">
                       <span
                         className={cn(
-                          "flex items-center justify-center text-xs md:text-sm font-black rounded-full transition-colors",
+                          "flex items-center justify-center text-[11px] sm:text-xs md:text-sm font-black rounded-full transition-colors tabular-nums",
                           isTodayDate 
-                            ? "w-6 h-6 md:w-7 md:h-7 bg-indigo-600 text-white shadow-sm" 
+                            ? "w-5 h-5 sm:w-6 sm:h-6 md:w-7 md:h-7 bg-indigo-600 text-white shadow-sm" 
                             : isSelected 
-                              ? "w-6 h-6 md:w-7 md:h-7 bg-indigo-200 text-indigo-900" 
+                              ? "w-5 h-5 sm:w-6 sm:h-6 md:w-7 md:h-7 bg-indigo-200 text-indigo-900" 
                               : isCurrentMonth 
                                 ? "text-slate-700 group-hover:text-indigo-600" 
                                 : "text-slate-300"
@@ -1378,43 +1399,44 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
           </div>
 
           {/* Selected Date Agenda / Task List */}
-          <div className="bg-white rounded-2xl md:rounded-3xl border border-slate-100 shadow-sm p-4 md:p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-2xl bg-indigo-50 border border-indigo-100 flex flex-col items-center justify-center text-indigo-600 font-bold shrink-0">
-                  <span className="text-[10px] uppercase leading-none font-black">{format(selectedDate, 'MMM', { locale: vi })}</span>
-                  <span className="text-lg leading-none font-black mt-0.5">{format(selectedDate, 'dd')}</span>
+          <div className="bg-white rounded-2xl md:rounded-3xl border border-slate-100 shadow-sm p-3 sm:p-5 md:p-6 space-y-3">
+            <div className="flex items-center justify-between gap-2.5 border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-indigo-50 border border-indigo-100 flex flex-col items-center justify-center text-indigo-600 font-bold shrink-0">
+                  <span className="text-[9px] sm:text-[10px] uppercase leading-none font-black">{format(selectedDate, 'MMM', { locale: vi })}</span>
+                  <span className="text-base sm:text-lg leading-none font-black mt-0.5 tabular-nums">{format(selectedDate, 'dd')}</span>
                 </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-base md:text-lg font-black text-slate-900">
-                      Nhiệm vụ {isToday(selectedDate) ? 'Hôm nay' : format(selectedDate, 'EEEE, dd/MM/yyyy', { locale: vi })}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <h3 className="text-sm sm:text-base md:text-lg font-black text-slate-900 truncate">
+                      {isToday(selectedDate) ? 'Nhiệm vụ hôm nay' : format(selectedDate, 'EEEE, dd/MM', { locale: vi })}
                     </h3>
                     {isToday(selectedDate) && (
-                      <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 text-[10px] font-extrabold rounded-full">
+                      <span className="px-1.5 py-0.5 bg-emerald-100 text-emerald-700 text-[10px] font-extrabold rounded-md shrink-0">
                         Hôm nay
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-[11px] sm:text-xs text-slate-500 truncate">
                     {selectedDayPlans.length > 0 
-                      ? `${selectedDayPlans.length} mục tiêu liên quan (${selectedDayPlans.filter(p => p.status === 'done').length} đã hoàn thành)`
-                      : 'Chưa có nhiệm vụ nào được lên lịch trong ngày này'}
+                      ? `${selectedDayPlans.length} mục tiêu · ${selectedDayPlans.filter(p => p.status === 'done').length} hoàn thành`
+                      : 'Chưa có nhiệm vụ nào'}
                   </p>
                 </div>
               </div>
 
               <button
                 onClick={() => openAddModalForDate(selectedDate)}
-                className="flex items-center justify-center gap-1.5 px-4 py-2.5 bg-indigo-600 text-white rounded-xl text-xs md:text-sm font-bold hover:bg-indigo-700 transition-all shadow-md shadow-indigo-100 self-start sm:self-auto shrink-0"
+                className="flex items-center justify-center gap-1 px-3 py-2 sm:px-4 sm:py-2.5 bg-indigo-600 text-white rounded-xl text-xs font-bold hover:bg-indigo-700 transition-all shadow-sm shrink-0 min-h-[38px] active:scale-95 touch-manipulation whitespace-nowrap"
               >
-                <Plus className="w-4 h-4" />
-                <span>Thêm nhiệm vụ ngày {format(selectedDate, 'dd/MM')}</span>
+                <Plus className="w-3.5 h-3.5" />
+                <span className="sm:hidden">Thêm</span>
+                <span className="hidden sm:inline">Thêm nhiệm vụ {format(selectedDate, 'dd/MM')}</span>
               </button>
             </div>
 
             {/* List of plans for the selected date */}
-            <div className="grid grid-cols-1 gap-3">
+            <div className="grid grid-cols-1 gap-2.5 sm:gap-3">
               {selectedDayPlans.map((plan) => {
                 const planStartDate = getPlanStartDate(plan);
                 const planEndDate = getPlanEndDate(plan);
@@ -1426,132 +1448,217 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                   <motion.div 
                     layout
                     key={plan.id} 
-                    className="bg-white rounded-xl md:rounded-2xl border border-slate-100 shadow-xs hover:border-slate-200 hover:shadow-sm transition-all duration-200 overflow-hidden"
+                    className="bg-white rounded-xl sm:rounded-2xl border border-slate-100 shadow-xs hover:border-slate-200 hover:shadow-sm transition-all duration-200 overflow-hidden"
                   >
-                    <div className="p-3.5 md:p-4">
-                      <div className="flex items-start gap-3 md:gap-4">
-                        <button 
-                          onClick={() => togglePlanStatus(plan)}
-                          className={cn(
-                            "min-w-[44px] min-h-[44px] flex items-center justify-center -ml-2 -mt-1 p-2 rounded-xl transition-transform active:scale-90 touch-manipulation shrink-0",
-                            plan.status === 'done' ? "text-emerald-500" : "text-slate-300 hover:text-indigo-500"
-                          )}
-                        >
-                          {plan.status === 'done' ? <CheckSquare className="w-5 h-5 md:w-6 md:h-6" /> : <Square className="w-5 h-5 md:w-6 md:h-6" />}
-                        </button>
+                    <div className="p-3 sm:p-4">
+                      <div className="flex items-start gap-2.5 sm:gap-3.5">
+                        <PlanProgressRing
+                          status={plan.status}
+                          subtasks={plan.subtasks}
+                          size="md"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            togglePlanStatus(plan);
+                          }}
+                        />
                         
                         <div 
                           onClick={() => setSelectedPlanId(plan.id)}
                           className="flex-1 cursor-pointer min-w-0"
                         >
-                          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5 flex-wrap mb-1">
-                                <h4 className={cn(
-                                  "font-bold text-sm md:text-base transition-all hover:text-indigo-600 truncate",
-                                  plan.status === 'done' ? "text-slate-400 line-through" : "text-slate-900"
-                                )}
-                                >
-                                  {plan.title}
-                                </h4>
-
-                                {isStartingToday && (
-                                  <span className="px-2 py-0.5 rounded text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200 inline-flex items-center gap-1 shrink-0">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                                    Bắt đầu hôm nay
-                                  </span>
-                                )}
-
-                                {isDueToday && (
-                                  <span className="px-2 py-0.5 rounded text-[10px] font-extrabold bg-rose-50 text-rose-800 border border-rose-200 inline-flex items-center gap-1 shrink-0">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-                                    Hạn chót hôm nay
-                                  </span>
-                                )}
-
-                                {plan.extensionCount > 0 && (
-                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-black bg-amber-50 text-amber-800 border border-amber-200 inline-flex items-center gap-0.5 shrink-0">
-                                    <RotateCcw className="w-2.5 h-2.5 text-amber-600" />
-                                    Gia hạn lần {plan.extensionCount}
-                                  </span>
-                                )}
-
-                                {plan.campaignName && (
-                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 inline-flex items-center gap-1 shrink-0">
-                                    <Sprout className="w-2.5 h-2.5 text-emerald-600" />
-                                    {plan.campaignName}
-                                  </span>
-                                )}
-                              </div>
+                          {/* Row 1: Title & Desktop Actions */}
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <h4 className={cn(
+                                "font-bold text-[13.5px] sm:text-base leading-snug transition-all hover:text-indigo-600 line-clamp-2",
+                                plan.status === 'done' ? "text-slate-400 line-through" : "text-slate-900"
+                              )}>
+                                {plan.title}
+                              </h4>
                               {plan.description && (
-                                <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">{plan.description}</p>
+                                <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 line-clamp-1">{plan.description}</p>
                               )}
                             </div>
-                            <div className="flex items-center justify-between sm:justify-start gap-2 mt-1 sm:mt-0" onClick={(e) => e.stopPropagation()}>
+
+                            <div className="hidden sm:flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
                               {planEndDate && <CountdownTimer targetDate={planEndDate} />}
                               {isOverdue && (
                                 <button 
                                   onClick={() => setPlanToExtend(plan)}
-                                  className="px-2.5 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-800 font-bold rounded-lg text-[10px] flex items-center gap-1 transition-all shrink-0 border border-amber-200 min-h-[36px] active:scale-95 touch-manipulation"
+                                  className="px-2 py-1 bg-amber-100 hover:bg-amber-200 text-amber-800 font-bold rounded-lg text-[11px] flex items-center gap-1 transition-all shrink-0 border border-amber-200 min-h-[32px] active:scale-95 touch-manipulation"
                                   title="Gia hạn thời gian công việc"
                                 >
                                   <CalendarClock className="w-3.5 h-3.5 text-amber-600" />
                                   <span>Gia hạn</span>
                                 </button>
                               )}
-                              <div className="flex items-center gap-1">
+                              <button 
+                                onClick={() => setPlanToExtend(plan)}
+                                className="min-w-[34px] min-h-[34px] flex items-center justify-center p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-all"
+                                title="Gia hạn công việc"
+                              >
+                                <CalendarClock className="w-4 h-4" />
+                              </button>
+                              <button 
+                                onClick={() => setEditingPlan(plan)}
+                                className="min-w-[34px] min-h-[34px] flex items-center justify-center p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-all"
+                                title="Chỉnh sửa"
+                              >
+                                <Edit2 className="w-4 h-4" />
+                              </button>
+                              <button 
+                                onClick={() => setPlanToDelete(plan.id)}
+                                className="min-w-[34px] min-h-[34px] flex items-center justify-center p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all"
+                                title="Xóa"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Row 2: Unboxed Inline Metadata */}
+                          <div className="mt-1.5 flex items-center gap-x-2 gap-y-1 flex-wrap text-[11px] sm:text-xs text-slate-500">
+                            {planStartDate && (
+                              <span className="inline-flex items-center gap-1 tabular-nums">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
+                                <span>{format(planStartDate, 'dd/MM HH:mm')}</span>
+                              </span>
+                            )}
+                            {planStartDate && planEndDate && <span className="text-slate-300">→</span>}
+                            {planEndDate && (
+                              <span className="inline-flex items-center gap-1 font-semibold text-rose-700 tabular-nums">
+                                <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0"></span>
+                                <span>{format(planEndDate, 'dd/MM HH:mm')}</span>
+                              </span>
+                            )}
+                            {isStartingToday && (
+                              <>
+                                <span className="text-slate-300">·</span>
+                                <span className="font-bold text-emerald-700">Bắt đầu hôm nay</span>
+                              </>
+                            )}
+                            {isDueToday && (
+                              <>
+                                <span className="text-slate-300">·</span>
+                                <span className="font-bold text-rose-700">Hạn hôm nay</span>
+                              </>
+                            )}
+                            {plan.campaignName && (
+                              <>
+                                <span className="text-slate-300">·</span>
+                                <span className="font-semibold text-emerald-700 inline-flex items-center gap-0.5 truncate max-w-[140px]">
+                                  <Sprout className="w-3 h-3 shrink-0" />
+                                  <span className="truncate">{plan.campaignName}</span>
+                                </span>
+                              </>
+                            )}
+                            {plan.extensionCount > 0 && (
+                              <>
+                                <span className="text-slate-300">·</span>
+                                <span className="font-bold text-amber-700">Gia hạn lần {plan.extensionCount}</span>
+                              </>
+                            )}
+                            {planEndDate && (
+                              <span className="sm:hidden">
+                                <CountdownTimer targetDate={planEndDate} />
+                              </span>
+                            )}
+                          </div>
+                          
+                          {/* Row 3: Compact Footer (Subtask toggle + Mobile Actions / Detail cue) */}
+                          <div className="mt-2 pt-2 border-t border-slate-100/80 flex items-center justify-between gap-2 text-[11px] sm:text-xs">
+                            <div className="flex items-center gap-2 min-w-0">
+                              {plan.subtasks?.length > 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setExpandedPlan(prev => prev === plan.id ? null : plan.id);
+                                  }}
+                                  className="font-bold text-indigo-600 hover:text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100/70 px-2 py-1 rounded-lg inline-flex items-center gap-1 transition-colors min-h-[30px]"
+                                >
+                                  <ListTodo className="w-3 h-3 shrink-0" />
+                                  <span className="tabular-nums">{plan.subtasks.filter((st: any) => st.completed).length}/{plan.subtasks.length} việc con</span>
+                                  {expandedPlan === plan.id ? <ChevronUp className="w-3 h-3 shrink-0" /> : <ChevronDown className="w-3 h-3 shrink-0" />}
+                                </button>
+                              ) : (
+                                <span className="font-semibold text-indigo-600 flex items-center gap-0.5">
+                                  Chi tiết &rarr;
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Mobile Quick Action Row */}
+                            <div className="flex sm:hidden items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                              {isOverdue && (
                                 <button 
                                   onClick={() => setPlanToExtend(plan)}
-                                  className="min-w-[38px] min-h-[38px] flex items-center justify-center p-2 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-xl transition-all active:scale-95 touch-manipulation"
-                                  title="Gia hạn công việc"
+                                  className="px-2 py-1 bg-amber-100 text-amber-800 font-bold rounded-lg text-[11px] flex items-center gap-1 mr-0.5 min-h-[32px] active:scale-95 touch-manipulation"
+                                >
+                                  <CalendarClock className="w-3 h-3" />
+                                  <span>Gia hạn</span>
+                                </button>
+                              )}
+                              {!isOverdue && (
+                                <button 
+                                  onClick={() => setPlanToExtend(plan)}
+                                  className="min-w-[36px] min-h-[36px] flex items-center justify-center p-1.5 text-slate-400 hover:text-amber-600 rounded-lg active:scale-95 touch-manipulation"
+                                  title="Gia hạn"
                                 >
                                   <CalendarClock className="w-4 h-4" />
                                 </button>
-                                <button 
-                                  onClick={() => setEditingPlan(plan)}
-                                  className="min-w-[38px] min-h-[38px] flex items-center justify-center p-2 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-xl transition-all active:scale-95 touch-manipulation"
-                                  title="Chỉnh sửa"
-                                >
-                                  <Edit2 className="w-4 h-4" />
-                                </button>
-                                <button 
-                                  onClick={() => setPlanToDelete(plan.id)}
-                                  className="min-w-[38px] min-h-[38px] flex items-center justify-center p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-all active:scale-95 touch-manipulation"
-                                  title="Xóa"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              </div>
+                              )}
+                              <button 
+                                onClick={() => setEditingPlan(plan)}
+                                className="min-w-[36px] min-h-[36px] flex items-center justify-center p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg active:scale-95 touch-manipulation"
+                                title="Sửa"
+                              >
+                                <Edit2 className="w-4 h-4" />
+                              </button>
+                              <button 
+                                onClick={() => setPlanToDelete(plan.id)}
+                                className="min-w-[36px] min-h-[36px] flex items-center justify-center p-1.5 text-slate-400 hover:text-red-600 rounded-lg active:scale-95 touch-manipulation"
+                                title="Xóa"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
                             </div>
+
+                            {plan.subtasks?.length > 0 && (
+                              <span className="hidden sm:flex font-bold text-indigo-500 group-hover:translate-x-1 transition-all items-center gap-0.5 shrink-0">
+                                Chi tiết &rarr;
+                              </span>
+                            )}
                           </div>
-                          
-                          <div className="mt-2.5 pt-2.5 border-t border-slate-50 flex items-center justify-between text-[11px] md:text-xs">
-                            <div className="flex items-center gap-3 flex-wrap">
-                              {planStartDate && (
-                                <span className="text-slate-600 flex items-center gap-1.5 font-medium">
-                                  <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
-                                  <span className="text-slate-400">Bắt đầu:</span>
-                                  <span>{format(planStartDate, 'HH:mm - dd/MM/yyyy')}</span>
-                                </span>
-                              )}
-                              {planEndDate && (
-                                <span className="text-slate-700 flex items-center gap-1.5 font-semibold">
-                                  <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0"></span>
-                                  <span className="text-slate-400">Hạn chót:</span>
-                                  <span className="text-rose-700">{format(planEndDate, 'HH:mm - dd/MM/yyyy')}</span>
-                                </span>
-                              )}
-                              {plan.subtasks?.length > 0 && (
-                                <div className="font-bold text-indigo-600 flex items-center gap-1">
-                                  <ListTodo className="w-3 h-3" />
-                                  <span>{plan.subtasks.filter((st: any) => st.completed).length}/{plan.subtasks.length} hạng mục con</span>
-                                </div>
-                              )}
+
+                          {plan.subtasks?.length > 0 && expandedPlan === plan.id && (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className="mt-2 pt-2 border-t border-slate-100 space-y-1"
+                            >
+                              {plan.subtasks.map((st: any) => (
+                                <button
+                                  key={st.id}
+                                  type="button"
+                                  onClick={() => toggleSubtaskInList(plan, st.id)}
+                                  className="w-full flex items-center gap-2 text-left px-2 py-1.5 rounded-lg hover:bg-slate-50 transition-colors"
+                                >
+                                  <span className={cn(
+                                    "shrink-0",
+                                    st.completed ? "text-emerald-500" : "text-slate-300"
+                                  )}>
+                                    {st.completed ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4" />}
+                                  </span>
+                                  <span className={cn(
+                                    "text-xs font-medium truncate",
+                                    st.completed ? "line-through text-slate-400" : "text-slate-700"
+                                  )}>
+                                    {st.title}
+                                  </span>
+                                </button>
+                              ))}
                             </div>
-                            <span className="font-bold text-indigo-500 group-hover:translate-x-1 transition-all flex items-center gap-0.5 shrink-0">
-                              Chi tiết &rarr;
-                            </span>
-                          </div>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -1560,18 +1667,15 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
               })}
 
               {selectedDayPlans.length === 0 && (
-                <div className="py-8 px-4 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/50">
-                  <div className="w-12 h-12 bg-white rounded-2xl shadow-xs border border-slate-100 flex items-center justify-center mx-auto mb-3 text-indigo-500">
-                    <Calendar className="w-6 h-6" />
-                  </div>
-                  <p className="text-sm font-bold text-slate-700">Chưa có nhiệm vụ nào cho ngày {format(selectedDate, 'dd/MM/yyyy')}</p>
-                  <p className="text-xs text-slate-400 mt-1 mb-4">Bạn có thể lên lịch tưới nấm, cấy giống, thu hoạch hoặc xuất hàng cho ngày này</p>
+                <div className="py-6 px-4 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/50">
+                  <Calendar className="w-8 h-8 text-indigo-300 mx-auto mb-2" />
+                  <p className="text-xs sm:text-sm font-bold text-slate-700">Chưa có nhiệm vụ ngày {format(selectedDate, 'dd/MM/yyyy')}</p>
                   <button
                     onClick={() => openAddModalForDate(selectedDate)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs transition-all shadow-sm shadow-indigo-100"
+                    className="mt-2.5 inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs transition-all shadow-xs"
                   >
-                    <Plus className="w-4 h-4" />
-                    <span>Lên lịch nhiệm vụ ngay</span>
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Lên lịch ngay</span>
                   </button>
                 </div>
               )}
@@ -1582,22 +1686,22 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
 
       {/* LIST VIEW */}
       {viewMode === 'list' && (
-        <div className="space-y-3.5">
+        <div className="space-y-2.5 sm:space-y-3.5">
           {/* Search & Filter Toolbar */}
-          <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-100 shadow-xs space-y-2.5">
+          <div className="bg-white p-2.5 sm:p-3.5 rounded-2xl border border-slate-100 shadow-xs space-y-2">
             <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={listSearch}
                 onChange={(e) => setListSearch(e.target.value)}
-                placeholder="Tìm kế hoạch theo tiêu đề, mô tả..."
-                className="w-full pl-9 pr-8 py-2.5 text-base sm:text-sm rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none transition-all placeholder:text-slate-400 bg-slate-50/60 focus:bg-white min-h-[44px]"
+                placeholder="Tìm kế hoạch..."
+                className="w-full pl-9 pr-8 py-2 text-base sm:text-sm rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none transition-all placeholder:text-slate-400 bg-slate-50/60 focus:bg-white min-h-[40px] sm:min-h-[44px]"
               />
               {listSearch && (
                 <button
                   onClick={() => setListSearch('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 min-w-[32px] min-h-[32px] flex items-center justify-center"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 min-w-[32px] min-h-[32px] flex items-center justify-center"
                   title="Xóa tìm kiếm"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -1605,31 +1709,37 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
+            <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none">
               {[
-                { id: 'all', label: 'Tất cả' },
-                { id: 'todo', label: 'Chờ làm' },
-                { id: 'in-progress', label: 'Đang làm' },
-                { id: 'done', label: 'Hoàn thành' },
-                { id: 'overdue', label: 'Quá hạn' },
+                { id: 'todo', label: 'Chờ làm', count: statusCounts.todo },
+                { id: 'in-progress', label: 'Đang làm', count: statusCounts.inProgress },
+                { id: 'done', label: 'Hoàn thành', count: statusCounts.done },
+                { id: 'overdue', label: 'Quá hạn', count: statusCounts.overdue },
+                { id: 'all', label: 'Tất cả', count: statusCounts.all },
               ].map((tab) => (
                 <button
                   key={tab.id}
                   onClick={() => setListStatusFilter(tab.id as any)}
                   className={cn(
-                    "px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all active:scale-95 shrink-0 touch-manipulation min-h-[36px]",
+                    "px-2.5 sm:px-3 py-1.5 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-bold whitespace-nowrap transition-all active:scale-95 shrink-0 touch-manipulation min-h-[34px] sm:min-h-[36px] inline-flex items-center gap-1 tabular-nums",
                     listStatusFilter === tab.id
                       ? "bg-indigo-600 text-white shadow-xs"
                       : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                   )}
                 >
-                  {tab.label}
+                  <span>{tab.label}</span>
+                  <span className={cn(
+                    "text-[10px]",
+                    listStatusFilter === tab.id ? "text-indigo-100" : "text-slate-400"
+                  )}>
+                    ({tab.count})
+                  </span>
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 md:gap-4">
+          <div className="grid grid-cols-1 gap-2.5 sm:gap-3.5">
             {filteredListPlans.map((plan) => {
               const planStartDate = getPlanStartDate(plan);
               const planEndDate = getPlanEndDate(plan);
@@ -1638,115 +1748,206 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                 <motion.div 
                   layout
                   key={plan.id} 
-                  className="bg-white rounded-xl md:rounded-2xl border border-slate-100 shadow-sm overflow-hidden hover:border-slate-200 hover:shadow-md transition-all duration-300"
+                  className="bg-white rounded-xl sm:rounded-2xl border border-slate-100 shadow-xs overflow-hidden hover:border-slate-200 hover:shadow-sm transition-all duration-200"
                 >
-                  <div className="p-3.5 sm:p-5 md:p-6">
-                    <div className="flex items-start gap-3 md:gap-4">
-                      <button 
-                        onClick={() => togglePlanStatus(plan)}
-                        className={cn(
-                          "min-w-[44px] min-h-[44px] flex items-center justify-center -ml-2 -mt-1 p-2 rounded-xl transition-transform active:scale-90 touch-manipulation shrink-0",
-                          plan.status === 'done' ? "text-emerald-500" : "text-slate-300 hover:text-indigo-500"
-                        )}
-                      >
-                        {plan.status === 'done' ? <CheckSquare className="w-5 h-5 md:w-6 md:h-6" /> : <Square className="w-5 h-5 md:w-6 md:h-6" />}
-                      </button>
+                  <div className="p-3 sm:p-4 md:p-5">
+                    <div className="flex items-start gap-2.5 sm:gap-4">
+                      <PlanProgressRing
+                        status={plan.status}
+                        subtasks={plan.subtasks}
+                        size="md"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          togglePlanStatus(plan);
+                        }}
+                      />
                       
                       <div 
                         onClick={() => setSelectedPlanId(plan.id)}
                         className="flex-1 cursor-pointer min-w-0"
                       >
-                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap mb-1">
-                              <h4 className={cn(
-                                "font-bold text-base md:text-lg transition-all hover:text-indigo-600 truncate",
-                                plan.status === 'done' ? "text-slate-400 line-through" : "text-slate-900"
-                              )}>
-                                {plan.title}
-                              </h4>
-                              {plan.extensionCount > 0 && (
-                                <span className="px-2 py-0.5 rounded text-xs font-black bg-amber-50 text-amber-800 border border-amber-200 inline-flex items-center gap-1 shrink-0">
-                                  <RotateCcw className="w-3 h-3 text-amber-600" />
-                                  Đã gia hạn lần {plan.extensionCount}
-                                </span>
-                              )}
-                              {plan.campaignName && (
-                                <span className="px-2 py-0.5 rounded text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 inline-flex items-center gap-1 shrink-0">
-                                  <Sprout className="w-3 h-3 text-emerald-600" />
-                                  {plan.campaignName}
-                                </span>
-                              )}
-                            </div>
+                        {/* Row 1: Title & Desktop Actions */}
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <h4 className={cn(
+                              "font-bold text-[13.5px] sm:text-base md:text-lg leading-snug transition-all hover:text-indigo-600 line-clamp-2",
+                              plan.status === 'done' ? "text-slate-400 line-through" : "text-slate-900"
+                            )}>
+                              {plan.title}
+                            </h4>
                             {plan.description && (
-                              <p className="text-xs md:text-sm text-slate-500 mt-1 line-clamp-2">{plan.description}</p>
+                              <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 line-clamp-1 sm:line-clamp-2">{plan.description}</p>
                             )}
                           </div>
-                          <div className="flex items-center justify-between sm:justify-start gap-2 mt-2 sm:mt-0" onClick={(e) => e.stopPropagation()}>
+                          <div className="hidden sm:flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
                             {planEndDate && <CountdownTimer targetDate={planEndDate} />}
                             {isOverdue && (
                               <button 
                                 onClick={() => setPlanToExtend(plan)}
-                                className="px-2.5 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-800 font-bold rounded-xl text-xs flex items-center gap-1 transition-all shrink-0 border border-amber-200 min-h-[36px] active:scale-95 touch-manipulation"
+                                className="px-2 py-1 bg-amber-100 hover:bg-amber-200 text-amber-800 font-bold rounded-lg text-[11px] flex items-center gap-1 transition-all shrink-0 border border-amber-200 min-h-[32px] active:scale-95 touch-manipulation"
                                 title="Gia hạn thời gian công việc"
                               >
                                 <CalendarClock className="w-3.5 h-3.5 text-amber-600" />
                                 <span>Gia hạn</span>
                               </button>
                             )}
-                            <div className="flex items-center gap-1">
+                            <button 
+                              onClick={() => setPlanToExtend(plan)}
+                              className="min-w-[34px] min-h-[34px] flex items-center justify-center p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-all"
+                              title="Gia hạn công việc"
+                            >
+                              <CalendarClock className="w-4 h-4" />
+                            </button>
+                            <button 
+                              onClick={() => setEditingPlan(plan)}
+                              className="min-w-[34px] min-h-[34px] flex items-center justify-center p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-all"
+                              title="Chỉnh sửa"
+                            >
+                              <Edit2 className="w-4 h-4" />
+                            </button>
+                            <button 
+                              onClick={() => setPlanToDelete(plan.id)}
+                              className="min-w-[34px] min-h-[34px] flex items-center justify-center p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all"
+                              title="Xóa"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Row 2: Unboxed Inline Metadata */}
+                        <div className="mt-1.5 flex items-center gap-x-2 gap-y-1 flex-wrap text-[11px] sm:text-xs text-slate-500">
+                          {planStartDate && (
+                            <span className="inline-flex items-center gap-1 tabular-nums">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
+                              <span className="sm:hidden">{format(planStartDate, 'dd/MM HH:mm')}</span>
+                              <span className="hidden sm:inline">{format(planStartDate, 'HH:mm - dd/MM/yyyy')}</span>
+                            </span>
+                          )}
+                          {planStartDate && planEndDate && <span className="text-slate-300">→</span>}
+                          {planEndDate && (
+                            <span className="inline-flex items-center gap-1 font-semibold text-rose-700 tabular-nums">
+                              <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0"></span>
+                              <span className="sm:hidden">{format(planEndDate, 'dd/MM HH:mm')}</span>
+                              <span className="hidden sm:inline">{format(planEndDate, 'HH:mm - dd/MM/yyyy')}</span>
+                            </span>
+                          )}
+                          {plan.campaignName && (
+                            <>
+                              <span className="text-slate-300">·</span>
+                              <span className="font-semibold text-emerald-700 inline-flex items-center gap-0.5 truncate max-w-[140px]">
+                                <Sprout className="w-3 h-3 shrink-0" />
+                                <span className="truncate">{plan.campaignName}</span>
+                              </span>
+                            </>
+                          )}
+                          {plan.extensionCount > 0 && (
+                            <>
+                              <span className="text-slate-300">·</span>
+                              <span className="font-bold text-amber-700">Gia hạn lần {plan.extensionCount}</span>
+                            </>
+                          )}
+                          {planEndDate && (
+                            <span className="sm:hidden">
+                              <CountdownTimer targetDate={planEndDate} />
+                            </span>
+                          )}
+                        </div>
+                        
+                        {/* Row 3: Compact Footer (Subtask toggle + Mobile Actions / Detail cue) */}
+                        <div className="mt-2 pt-2 border-t border-slate-100/80 flex items-center justify-between gap-2 text-[11px] sm:text-xs">
+                          <div className="flex items-center gap-2 min-w-0">
+                            {plan.subtasks?.length > 0 ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setExpandedPlan(prev => prev === plan.id ? null : plan.id);
+                                }}
+                                className="font-bold text-indigo-600 hover:text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100/70 px-2 py-1 rounded-lg inline-flex items-center gap-1 transition-colors min-h-[30px]"
+                              >
+                                <ListTodo className="w-3 h-3 shrink-0" />
+                                <span className="tabular-nums">{plan.subtasks.filter((st: any) => st.completed).length}/{plan.subtasks.length} việc con</span>
+                                {expandedPlan === plan.id ? <ChevronUp className="w-3 h-3 shrink-0" /> : <ChevronDown className="w-3 h-3 shrink-0" />}
+                              </button>
+                            ) : (
+                              <span className="font-semibold text-indigo-600 flex items-center gap-0.5">
+                                Chi tiết &rarr;
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Mobile Quick Action Row */}
+                          <div className="flex sm:hidden items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                            {isOverdue && (
                               <button 
                                 onClick={() => setPlanToExtend(plan)}
-                                className="min-w-[38px] min-h-[38px] flex items-center justify-center p-2 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-xl transition-all active:scale-95 touch-manipulation"
-                                title="Gia hạn công việc"
+                                className="px-2 py-1 bg-amber-100 text-amber-800 font-bold rounded-lg text-[11px] flex items-center gap-1 mr-0.5 min-h-[32px] active:scale-95 touch-manipulation"
+                              >
+                                <CalendarClock className="w-3 h-3" />
+                                <span>Gia hạn</span>
+                              </button>
+                            )}
+                            {!isOverdue && (
+                              <button 
+                                onClick={() => setPlanToExtend(plan)}
+                                className="min-w-[36px] min-h-[36px] flex items-center justify-center p-1.5 text-slate-400 hover:text-amber-600 rounded-lg active:scale-95 touch-manipulation"
+                                title="Gia hạn"
                               >
                                 <CalendarClock className="w-4 h-4" />
                               </button>
-                              <button 
-                                onClick={() => setEditingPlan(plan)}
-                                className="min-w-[38px] min-h-[38px] flex items-center justify-center p-2 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-xl transition-all active:scale-95 touch-manipulation"
-                                title="Chỉnh sửa"
-                              >
-                                <Edit2 className="w-4 h-4" />
-                              </button>
-                              <button 
-                                onClick={() => setPlanToDelete(plan.id)}
-                                className="min-w-[38px] min-h-[38px] flex items-center justify-center p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-all active:scale-95 touch-manipulation"
-                                title="Xóa"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
+                            )}
+                            <button 
+                              onClick={() => setEditingPlan(plan)}
+                              className="min-w-[36px] min-h-[36px] flex items-center justify-center p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg active:scale-95 touch-manipulation"
+                              title="Sửa"
+                            >
+                              <Edit2 className="w-4 h-4" />
+                            </button>
+                            <button 
+                              onClick={() => setPlanToDelete(plan.id)}
+                              className="min-w-[36px] min-h-[36px] flex items-center justify-center p-1.5 text-slate-400 hover:text-red-600 rounded-lg active:scale-95 touch-manipulation"
+                              title="Xóa"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
                           </div>
+
+                          {plan.subtasks?.length > 0 && (
+                            <span className="hidden sm:flex font-bold text-indigo-500 group-hover:translate-x-1 transition-all items-center gap-0.5 shrink-0">
+                              Chi tiết &rarr;
+                            </span>
+                          )}
                         </div>
-                        
-                        <div className="mt-3 pt-3 border-t border-slate-50 flex items-center justify-between text-[11px] md:text-xs">
-                          <div className="flex items-center gap-3 flex-wrap">
-                            {planStartDate && (
-                              <span className="text-slate-600 flex items-center gap-1.5 font-medium">
-                                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
-                                <span className="text-slate-400">Bắt đầu:</span>
-                                <span>{format(planStartDate, 'HH:mm - dd/MM/yyyy')}</span>
-                              </span>
-                            )}
-                            {planEndDate && (
-                              <span className="text-slate-700 flex items-center gap-1.5 font-semibold">
-                                <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0"></span>
-                                <span className="text-slate-400">Hạn chót:</span>
-                                <span className="text-rose-700">{format(planEndDate, 'HH:mm - dd/MM/yyyy')}</span>
-                              </span>
-                            )}
-                            {plan.subtasks?.length > 0 && (
-                              <div className="font-bold text-indigo-600 flex items-center gap-1">
-                                <ListTodo className="w-3 h-3" />
-                                <span>{plan.subtasks.filter((st: any) => st.completed).length}/{plan.subtasks.length} hạng mục con</span>
-                              </div>
-                            )}
+
+                        {plan.subtasks?.length > 0 && expandedPlan === plan.id && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="mt-2 pt-2 border-t border-slate-100 space-y-1"
+                          >
+                            {plan.subtasks.map((st: any) => (
+                              <button
+                                key={st.id}
+                                type="button"
+                                onClick={() => toggleSubtaskInList(plan, st.id)}
+                                className="w-full flex items-center gap-2 text-left px-2 py-1.5 rounded-lg hover:bg-slate-50 transition-colors"
+                              >
+                                <span className={cn(
+                                  "shrink-0",
+                                  st.completed ? "text-emerald-500" : "text-slate-300"
+                                )}>
+                                  {st.completed ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4" />}
+                                </span>
+                                <span className={cn(
+                                  "text-xs font-medium truncate",
+                                  st.completed ? "line-through text-slate-400" : "text-slate-700"
+                                )}>
+                                  {st.title}
+                                </span>
+                              </button>
+                            ))}
                           </div>
-                          <span className="font-bold text-indigo-500 group-hover:translate-x-1 transition-all flex items-center gap-0.5 shrink-0">
-                            Chi tiết &rarr;
-                          </span>
-                        </div>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1754,10 +1955,10 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
               );
             })}
             {filteredListPlans.length === 0 && (
-              <div className="bg-white p-8 md:p-12 rounded-xl md:rounded-2xl border border-dashed border-slate-200 text-center">
-                <CalendarDays className="w-10 h-10 md:w-12 md:h-12 text-slate-200 mx-auto mb-3" />
-                <p className="text-slate-500 font-semibold text-sm">Không tìm thấy kế hoạch phù hợp</p>
-                <p className="text-slate-400 text-xs mt-1">Thử thay đổi bộ lọc hoặc tạo một kế hoạch mới</p>
+              <div className="bg-white p-6 sm:p-10 rounded-xl md:rounded-2xl border border-dashed border-slate-200 text-center">
+                <CalendarDays className="w-9 h-9 text-slate-200 mx-auto mb-2" />
+                <p className="text-slate-500 font-semibold text-xs sm:text-sm">Không tìm thấy kế hoạch phù hợp</p>
+                <p className="text-slate-400 text-[11px] sm:text-xs mt-0.5">Thử đổi bộ lọc hoặc tạo kế hoạch mới</p>
               </div>
             )}
           </div>
