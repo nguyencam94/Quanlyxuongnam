@@ -31,7 +31,14 @@ service cloud.firestore {
       return data.type in ['income', 'expense'] &&
              data.amount is number && data.amount >= 0 &&
              data.date is timestamp &&
-             (!('createdBy' in data) || data.createdBy is string);
+             (!('createdBy' in data) || data.createdBy is string) &&
+             (!('mergedEntries' in data) || data.mergedEntries is list) &&
+             (!('originalAmount' in data) || data.originalAmount == null || (data.originalAmount is number && data.originalAmount >= 0)) &&
+             (!('deductedAmount' in data) || data.deductedAmount == null || (data.deductedAmount is number && data.deductedAmount >= 0)) &&
+             (!('deductions' in data) || data.deductions is list) &&
+             (!('deductedFromId' in data) || data.deductedFromId == null || data.deductedFromId is string) &&
+             (!('deductedFromCategory' in data) || data.deductedFromCategory == null || data.deductedFromCategory is string) &&
+             (!('deductedFromOriginalAmount' in data) || data.deductedFromOriginalAmount == null || (data.deductedFromOriginalAmount is number && data.deductedFromOriginalAmount >= 0));
     }
 
     function isValidOrder(data) {
@@ -65,7 +72,9 @@ service cloud.firestore {
       return data.name is string && data.name.size() > 0 && data.name.size() < 200 &&
              data.startDate is timestamp &&
              data.status in ['active', 'completed', 'planned', 'paused'] &&
-             (!('endDate' in data) || data.endDate is timestamp);
+             (!('endDate' in data) || data.endDate == null || data.endDate is timestamp) &&
+             (!('budgetItems' in data) || data.budgetItems is list) &&
+             (!('estimatedCost' in data) || data.estimatedCost is number);
     }
 
     // Rules

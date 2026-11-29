@@ -22,7 +22,8 @@ import {
   Percent,
   CheckCircle2,
   DollarSign,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Sprout
 } from 'lucide-react';
 import { 
   BarChart, 
@@ -58,11 +59,12 @@ import {
 } from 'date-fns';
 import { vi } from 'date-fns/locale';
 import { cn, formatCurrency } from '../lib/utils';
-import { Transaction, Plan } from '../types';
+import { Transaction, Plan, Campaign } from '../types';
 
 interface TransactionOverviewProps {
   transactions: Transaction[];
   plans?: Plan[];
+  campaigns?: Campaign[];
   onOpenAddTransaction: () => void;
   onSwitchToActualList: (categoryFilter?: string) => void;
 }
@@ -98,6 +100,7 @@ const parseTxDate = (val: any): Date | null => {
 export const TransactionOverview: React.FC<TransactionOverviewProps> = ({
   transactions,
   plans = [],
+  campaigns = [],
   onOpenAddTransaction,
   onSwitchToActualList
 }) => {
@@ -479,6 +482,27 @@ export const TransactionOverview: React.FC<TransactionOverviewProps> = ({
     });
     return max && max.Chi > 0 ? max : null;
   }, [timelineChartData]);
+
+  // Campaigns correlation in this period
+  const campaignExpenditure = useMemo(() => {
+    const campMap: Record<string, { campaignId: string; name: string; spent: number; income: number; count: number }> = {};
+    periodTransactions.filter(t => t.campaignId).forEach(t => {
+      const cid = t.campaignId!;
+      const name = t.campaignName || campaigns.find(c => c.id === cid)?.name || 'Chiến dịch đã xóa';
+      if (!campMap[cid]) {
+        campMap[cid] = { campaignId: cid, name, spent: 0, income: 0, count: 0 };
+      }
+      if (t.type === 'expense') {
+        campMap[cid].spent += Number(t.amount) || 0;
+        campMap[cid].count += 1;
+      } else {
+        campMap[cid].income += Number(t.amount) || 0;
+      }
+    });
+    return Object.values(campMap)
+      .filter(c => c.spent > 0)
+      .sort((a, b) => b.spent - a.spent);
+  }, [periodTransactions, campaigns]);
 
   // Plans correlation in this period
   const planExpenditure = useMemo(() => {
@@ -1242,8 +1266,13 @@ export const TransactionOverview: React.FC<TransactionOverviewProps> = ({
                                   <p className="font-semibold text-slate-800 truncate">
                                     {tx.description || item.category}
                                   </p>
-                                  <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-0.5">
+                                  <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-0.5 flex-wrap">
                                     <span>{d ? format(d, 'dd/MM/yyyy') : 'N/A'}</span>
+                                    {tx.campaignName && (
+                                      <span className="px-1.5 py-0.2 bg-emerald-50 text-emerald-700 rounded text-[9px] font-bold">
+                                        Chiến dịch: {tx.campaignName}
+                                      </span>
+                                    )}
                                     {tx.planTitle && (
                                       <span className="px-1.5 py-0.2 bg-blue-50 text-blue-700 rounded text-[9px] font-bold">
                                         KH: {tx.planTitle}
@@ -1277,17 +1306,52 @@ export const TransactionOverview: React.FC<TransactionOverviewProps> = ({
         </div>
       </div>
 
-      {/* 5. Plans Correlation (Chi tiêu theo kế hoạch sản xuất nông trại) */}
+      {/* 5. Campaigns Correlation (Chi tiêu theo chiến dịch / đợt vào nấm) */}
+      {campaignExpenditure.length > 0 && (
+        <div className="bg-white p-4 md:p-6 rounded-2xl md:rounded-3xl border border-slate-200/80 shadow-xs space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-base font-black text-slate-900 tracking-tight flex items-center gap-2">
+                <Sprout className="w-5 h-5 text-emerald-600" />
+                <span>Chi Tiêu Theo Chiến Dịch / Đợt Vào Nấm</span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Các khoản đã chi (túi bóng, nhân công, nguyên vật liệu, giống...) đã được gán vào từng chiến dịch trong kỳ
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {campaignExpenditure.map(c => (
+              <div
+                key={c.campaignId}
+                className="p-3.5 bg-emerald-50/40 rounded-2xl border border-emerald-200/70 flex flex-col justify-between space-y-2"
+              >
+                <div>
+                  <h4 className="font-bold text-xs md:text-sm text-slate-900 line-clamp-1">{c.name}</h4>
+                  <span className="text-[11px] text-slate-500">{c.count} khoản đã chi trong kỳ</span>
+                </div>
+                <div className="flex items-center justify-between pt-1 border-t border-emerald-200/50">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase">Đã chi</span>
+                  <span className="font-black text-sm text-red-600">{formatCurrency(c.spent)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 6. Plans Correlation (Nếu có khoản chi gắn trực tiếp kế hoạch) */}
       {planExpenditure.length > 0 && (
         <div className="bg-white p-4 md:p-6 rounded-2xl md:rounded-3xl border border-slate-200/80 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-base font-black text-slate-900 tracking-tight flex items-center gap-2">
                 <Layers className="w-5 h-5 text-indigo-600" />
-                <span>Chi Tiêu Gắn Liền Với Kế Hoạch Sản Xuất</span>
+                <span>Chi Tiêu Gắn Liền Với Kế Hoạch</span>
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Các khoản chi trong kỳ đã được phân bổ cho kế hoạch công việc nào của trại nấm
+                Các khoản chi trong kỳ được gắn thêm vào kế hoạch công việc
               </p>
             </div>
           </div>

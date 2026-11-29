@@ -12,6 +12,8 @@ export interface Campaign {
   totalBags?: number; // Tổng số bịch phôi nấm
   expectedYield?: number; // Sản lượng dự kiến (kg)
   actualYield?: number; // Sản lượng thực tế (kg)
+  budgetItems?: BudgetItem[];
+  estimatedCost?: number;
   description?: string;
   notes?: string;
   createdBy?: string;
@@ -64,6 +66,28 @@ export interface Plan {
   campaignName?: string;
 }
 
+export interface MergedTransactionEntry {
+  amount: number;
+  category: string;
+  description?: string;
+  date: string; // ISO date string of original installment
+  campaignId?: string | null;
+  campaignName?: string | null;
+  planId?: string | null;
+  planTitle?: string | null;
+  budgetItemId?: string | null;
+}
+
+export interface ExpenseDeductionEntry {
+  childTransactionId: string;
+  amount: number;
+  category: string;
+  description?: string;
+  date: string; // ISO date string
+  campaignId?: string | null;
+  campaignName?: string | null;
+}
+
 export interface Transaction {
   id: string;
   type: 'income' | 'expense';
@@ -76,6 +100,13 @@ export interface Transaction {
   budgetItemId?: string;
   campaignId?: string;
   campaignName?: string;
+  mergedEntries?: MergedTransactionEntry[];
+  originalAmount?: number;
+  deductedAmount?: number;
+  deductions?: ExpenseDeductionEntry[];
+  deductedFromId?: string | null;
+  deductedFromCategory?: string | null;
+  deductedFromOriginalAmount?: number | null;
   createdBy?: string;
 }
 

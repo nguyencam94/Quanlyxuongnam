@@ -24,7 +24,14 @@ import {
   ChevronRight,
   ListTodo,
   Receipt,
-  X
+  X,
+  Link2,
+  Unlink,
+  GitMerge,
+  Split,
+  ChevronDown,
+  ChevronUp,
+  Scissors
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { vi } from 'date-fns/locale';
@@ -36,9 +43,14 @@ import {
   addPlan, 
   updatePlan, 
   addTransaction, 
-  deleteTransaction 
+  deleteTransaction,
+  assignTransactionsToCampaign,
+  unmergeExpenseTransaction,
+  revertExpenseDeduction
 } from '../services/firestore';
 import { cn, formatCurrency } from '../lib/utils';
+import { MergeExpensesModal } from './MergeExpensesModal';
+import { DeductExpenseModal } from './DeductExpenseModal';
 
 interface CampaignsProps {
   campaigns: Campaign[];
@@ -104,6 +116,61 @@ export const Campaigns: React.FC<CampaignsProps> = ({
     description: '',
     date: format(new Date(), 'yyyy-MM-dd')
   });
+
+  // Assign existing expense transactions inside Campaign detail
+  const [showAssignExistingModal, setShowAssignExistingModal] = useState(false);
+  const [assignExistingScope, setAssignExistingScope] = useState<'unassigned' | 'all'>('unassigned');
+  const [assignExistingSearch, setAssignExistingSearch] = useState('');
+  const [selectedExistingIds, setSelectedExistingIds] = useState<string[]>([]);
+
+  // Merge & unmerge expense transactions inside Campaign detail
+  const [showMergeExpensesModal, setShowMergeExpensesModal] = useState(false);
+  const [expandedMergedTxIds, setExpandedMergedTxIds] = useState<Record<string, boolean>>({});
+  const [confirmUnmergeTxId, setConfirmUnmergeTxId] = useState<string | null>(null);
+  const [unmergingTxId, setUnmergingTxId] = useState<string | null>(null);
+
+  // Deduct / Revert Expense Deduction inside Campaign detail
+  const [showDeductExpenseModal, setShowDeductExpenseModal] = useState(false);
+  const [deductSourceTxId, setDeductSourceTxId] = useState('');
+  const [expandedDeductionTxIds, setExpandedDeductionTxIds] = useState<Record<string, boolean>>({});
+  const [confirmRevertChildId, setConfirmRevertChildId] = useState<string | null>(null);
+  const [revertingChildId, setRevertingChildId] = useState<string | null>(null);
+  const [confirmDeleteTxId, setConfirmDeleteTxId] = useState<string | null>(null);
+
+  const handleUnmergeCampaignTx = async (tx: Transaction) => {
+    if (unmergingTxId) return;
+    setUnmergingTxId(tx.id);
+    try {
+      await unmergeExpenseTransaction(tx);
+      setConfirmUnmergeTxId(null);
+    } catch (err) {
+      console.error('Lỗi khi tách khoản chi đã gộp:', err);
+    } finally {
+      setUnmergingTxId(null);
+    }
+  };
+
+  const handleRevertCampaignDeduction = async (
+    childTransactionId: string,
+    deductedFromId?: string | null,
+    fallbackAmount?: number
+  ) => {
+    if (revertingChildId) return;
+    setRevertingChildId(childTransactionId);
+    try {
+      await revertExpenseDeduction({
+        childTransactionId,
+        deductedFromId,
+        fallbackAmount,
+      });
+      setConfirmRevertChildId(null);
+      setConfirmDeleteTxId(null);
+    } catch (err) {
+      console.error('Lỗi khi hoàn tác khoản khấu trừ:', err);
+    } finally {
+      setRevertingChildId(null);
+    }
+  };
 
   // Campaign Detail Tab
   const [detailTab, setDetailTab] = useState<'plans' | 'transactions' | 'overview'>('plans');
@@ -863,7 +930,44 @@ export const Campaigns: React.FC<CampaignsProps> = ({
                 <h3 className="font-extrabold text-slate-900 text-base">Sổ thu chi đợt nấm</h3>
                 <p className="text-slate-500 text-xs">Doanh thu bán nấm thu hoạch và các chi phí giống, điện nước, nhân công của chiến dịch</p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                {transactions.some(t => t.type === 'expense' && (Number(t.amount) || 0) > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeductSourceTxId('');
+                      setShowDeductExpenseModal(true);
+                    }}
+                    className="flex items-center gap-1.5 px-3.5 py-2 bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 rounded-xl text-xs sm:text-sm font-bold transition-all active:scale-95 touch-manipulation"
+                    title="Trích một phần từ khoản chi lớn trước đó vào chiến dịch này mà không làm tăng tổng chi"
+                  >
+                    <Scissors className="w-4 h-4" />
+                    <span>Khấu trừ từ khoản trước</span>
+                  </button>
+                )}
+                {metrics.transactions.filter(t => t.type === 'expense').length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowMergeExpensesModal(true)}
+                    className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs sm:text-sm font-bold transition-all active:scale-95 touch-manipulation"
+                    title="Gộp nhiều khoản chi (VD: đặt cọc + thanh toán nốt) thành 1 khoản"
+                  >
+                    <GitMerge className="w-4 h-4" />
+                    <span>Gộp khoản chi</span>
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    setAssignExistingScope('unassigned');
+                    setAssignExistingSearch('');
+                    setSelectedExistingIds([]);
+                    setShowAssignExistingModal(true);
+                  }}
+                  className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs sm:text-sm font-bold transition-all active:scale-95 touch-manipulation"
+                >
+                  <Link2 className="w-4 h-4" />
+                  <span>Gán khoản đã chi</span>
+                </button>
                 <button
                   onClick={() => {
                     setTxForm(prev => ({ ...prev, type: 'income', category: 'Bán nấm thu hoạch' }));
@@ -894,9 +998,34 @@ export const Campaigns: React.FC<CampaignsProps> = ({
                 </div>
                 <h4 className="font-bold text-slate-800 text-base">Chưa có giao dịch thu chi cho đợt nấm này</h4>
                 <p className="text-slate-500 text-xs max-w-md mx-auto">
-                  Ghi lại chi phí mua phôi giống, chi phí điện nước, bao bì và doanh thu bán nấm từng đợt để hạch toán lãi lỗ chính xác.
+                  Ghi lại chi phí mua phôi giống, túi bóng, nhân công, nguyên vật liệu hoặc gán/khấu trừ từ các khoản đã chi có sẵn từ Sổ Thu Chi vào chiến dịch này.
                 </p>
-                <div className="pt-2 flex justify-center gap-2">
+                <div className="pt-2 flex flex-wrap justify-center gap-2">
+                  {transactions.some(t => t.type === 'expense' && (Number(t.amount) || 0) > 0) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeductSourceTxId('');
+                        setShowDeductExpenseModal(true);
+                      }}
+                      className="px-4 py-2 bg-violet-600 text-white rounded-xl text-xs font-bold hover:bg-violet-700 transition-all inline-flex items-center gap-1"
+                    >
+                      <Scissors className="w-3.5 h-3.5" />
+                      <span>Khấu trừ từ khoản đã chi trước</span>
+                    </button>
+                  )}
+                  <button
+                    onClick={() => {
+                      setAssignExistingScope('unassigned');
+                      setAssignExistingSearch('');
+                      setSelectedExistingIds([]);
+                      setShowAssignExistingModal(true);
+                    }}
+                    className="px-4 py-2 bg-indigo-600 text-white rounded-xl text-xs font-bold hover:bg-indigo-700 transition-all inline-flex items-center gap-1"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>Gán khoản đã chi có sẵn</span>
+                  </button>
                   <button
                     onClick={() => {
                       setTxForm(prev => ({ ...prev, type: 'expense', category: 'Mua phôi giống' }));
@@ -904,7 +1033,7 @@ export const Campaigns: React.FC<CampaignsProps> = ({
                     }}
                     className="px-4 py-2 bg-rose-600 text-white rounded-xl text-xs font-bold hover:bg-rose-700 transition-all"
                   >
-                    Ghi chi phí giống
+                    Ghi chi phí mới
                   </button>
                   <button
                     onClick={() => {
@@ -923,55 +1052,259 @@ export const Campaigns: React.FC<CampaignsProps> = ({
                   {metrics.transactions.map(t => {
                     const tDate = getDateObj(t.date);
                     const isIncome = t.type === 'income';
+                    const isMerged = !isIncome && Array.isArray(t.mergedEntries) && t.mergedEntries.length > 1;
+                    const isExpandedMerged = Boolean(expandedMergedTxIds[t.id]);
+                    const hasDeductions = !isIncome && Array.isArray(t.deductions) && t.deductions.length > 0;
+                    const isExpandedDeductions = Boolean(expandedDeductionTxIds[t.id]);
+                    const isDeductedChild = !isIncome && Boolean(t.deductedFromId);
 
                     return (
-                      <div 
-                        key={t.id}
-                        className="p-3.5 sm:p-4 hover:bg-slate-50/70 transition-all flex items-center justify-between gap-3 group"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className={cn(
-                            "w-9 h-9 rounded-xl flex items-center justify-center shrink-0 font-bold text-sm",
-                            isIncome ? "bg-emerald-50 text-emerald-600 border border-emerald-100" : "bg-rose-50 text-rose-600 border border-rose-100"
-                          )}>
-                            {isIncome ? <TrendingUp className="w-4 h-4" /> : <TrendingDown className="w-4 h-4" />}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-extrabold text-slate-900 text-sm truncate">
-                                {t.category || (isIncome ? 'Khoản thu' : 'Khoản chi')}
-                              </span>
-                              <span className="text-[11px] text-slate-400">
-                                {tDate ? format(tDate, 'dd/MM/yyyy') : ''}
-                              </span>
+                      <div key={t.id} className="hover:bg-slate-50/70 transition-all group">
+                        <div className="p-3.5 sm:p-4 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className={cn(
+                              "w-9 h-9 rounded-xl flex items-center justify-center shrink-0 font-bold text-sm",
+                              isIncome ? "bg-emerald-50 text-emerald-600 border border-emerald-100" : "bg-rose-50 text-rose-600 border border-rose-100"
+                            )}>
+                              {isIncome ? <TrendingUp className="w-4 h-4" /> : <TrendingDown className="w-4 h-4" />}
                             </div>
-                            {t.description && (
-                              <p className="text-xs text-slate-500 truncate mt-0.5">
-                                {t.description}
-                              </p>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-extrabold text-slate-900 text-sm truncate">
+                                  {t.category || (isIncome ? 'Khoản thu' : 'Khoản chi')}
+                                </span>
+                                <span className="text-[11px] text-slate-400">
+                                  {tDate ? format(tDate, 'dd/MM/yyyy') : ''}
+                                </span>
+                                {isDeductedChild && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-violet-50 text-violet-700 border border-violet-200">
+                                    <Scissors className="w-2.5 h-2.5" />
+                                    <span>Khấu trừ từ: {t.deductedFromCategory || 'Khoản chi trước'}</span>
+                                  </span>
+                                )}
+                                {isMerged && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setExpandedMergedTxIds(prev => ({ ...prev, [t.id]: !prev[t.id] }))}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition-colors"
+                                  >
+                                    <GitMerge className="w-3 h-3" />
+                                    <span>Gộp {t.mergedEntries!.length} lần chi</span>
+                                    {isExpandedMerged ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                                  </button>
+                                )}
+                                {hasDeductions && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setExpandedDeductionTxIds(prev => ({ ...prev, [t.id]: !prev[t.id] }))}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 transition-colors"
+                                  >
+                                    <Scissors className="w-3 h-3" />
+                                    <span>
+                                      Gốc {formatCurrency(t.originalAmount ?? (t.amount + (t.deductedAmount || 0)))} • Đã trích {formatCurrency(t.deductedAmount || 0)} ({t.deductions!.length})
+                                    </span>
+                                    {isExpandedDeductions ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                                  </button>
+                                )}
+                              </div>
+                              {t.description && (
+                                <p className="text-xs text-slate-500 truncate mt-0.5">
+                                  {t.description}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                            <div className="text-right">
+                              <div className={cn(
+                                "text-sm sm:text-base font-black",
+                                isIncome ? "text-emerald-600" : "text-rose-600"
+                              )}>
+                                {isIncome ? '+' : '-'}{formatCurrency(t.amount)}
+                              </div>
+                              {hasDeductions && t.amount === 0 && (
+                                <p className="text-[10px] font-bold text-slate-400">Đã khấu trừ hết</p>
+                              )}
+                            </div>
+                            {!isIncome && (Number(t.amount) || 0) > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeductSourceTxId(t.id);
+                                  setShowDeductExpenseModal(true);
+                                }}
+                                className="p-1.5 text-slate-400 hover:text-violet-700 hover:bg-violet-50 rounded-lg transition-all opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
+                                title="Khấu trừ / chia phần từ khoản chi này"
+                              >
+                                <Scissors className="w-4 h-4" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await assignTransactionsToCampaign([t.id], null);
+                              }}
+                              className="p-1.5 text-slate-400 hover:text-amber-700 hover:bg-amber-50 rounded-lg transition-all opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
+                              title="Gỡ khỏi chiến dịch (vẫn giữ trong Sổ Thu Chi)"
+                            >
+                              <Unlink className="w-4 h-4" />
+                            </button>
+                            {confirmDeleteTxId === t.id ? (
+                              <div className="flex items-center gap-1 bg-rose-50 border border-rose-200 rounded-lg px-2 py-1">
+                                <button
+                                  type="button"
+                                  disabled={revertingChildId === t.id}
+                                  onClick={async () => {
+                                    if (isDeductedChild) {
+                                      await handleRevertCampaignDeduction(t.id, t.deductedFromId, t.amount);
+                                    } else {
+                                      await deleteTransaction(t.id);
+                                      setConfirmDeleteTxId(null);
+                                    }
+                                  }}
+                                  className="text-[10px] font-bold text-rose-700 hover:underline"
+                                >
+                                  {isDeductedChild
+                                    ? (revertingChildId === t.id ? 'Đang hoàn...' : 'Hoàn tiền về gốc')
+                                    : 'Xác nhận xóa'}
+                                </button>
+                                <span className="text-slate-300">|</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteTxId(null)}
+                                  className="text-[10px] font-bold text-slate-500"
+                                >
+                                  Hủy
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteTxId(t.id)}
+                                className="p-1.5 text-slate-300 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
+                                title={isDeductedChild ? "Xóa & hoàn lại tiền vào khoản chi gốc" : "Xóa giao dịch"}
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
                             )}
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-3 shrink-0">
-                          <div className={cn(
-                            "text-sm sm:text-base font-black text-right",
-                            isIncome ? "text-emerald-600" : "text-rose-600"
-                          )}>
-                            {isIncome ? '+' : '-'}{formatCurrency(t.amount)}
+                        {isMerged && isExpandedMerged && (
+                          <div className="mx-3.5 mb-3.5 sm:mx-4 bg-indigo-50/50 border border-indigo-100 rounded-xl p-2.5 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold text-indigo-900">
+                                Chi tiết {t.mergedEntries!.length} lần chi đã gộp:
+                              </span>
+                              {hasDeductions ? (
+                                <span className="text-[10px] font-semibold text-slate-500">Hoàn tác các khoản khấu trừ trước khi tách</span>
+                              ) : confirmUnmergeTxId === t.id ? (
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={unmergingTxId === t.id}
+                                    onClick={() => handleUnmergeCampaignTx(t)}
+                                    className="px-2 py-0.5 bg-amber-600 text-white rounded text-[10px] font-bold"
+                                  >
+                                    {unmergingTxId === t.id ? 'Đang tách...' : 'Xác nhận tách'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmUnmergeTxId(null)}
+                                    className="px-2 py-0.5 bg-white text-slate-600 border border-slate-200 rounded text-[10px] font-bold"
+                                  >
+                                    Hủy
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmUnmergeTxId(t.id)}
+                                  className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700 hover:text-amber-800 bg-amber-50 hover:bg-amber-100 px-2 py-0.5 rounded border border-amber-200"
+                                >
+                                  <Split className="w-2.5 h-2.5" />
+                                  <span>Tách lại</span>
+                                </button>
+                              )}
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                              {t.mergedEntries!.map((entry, idx) => {
+                                const ed = getDateObj(entry.date);
+                                return (
+                                  <div key={idx} className="flex items-center justify-between gap-2 bg-white rounded-lg px-2.5 py-1.5 border border-indigo-100/70 text-[11px]">
+                                    <div className="min-w-0">
+                                      <span className="font-bold text-slate-800">Lần {idx + 1}</span>
+                                      <span className="text-slate-400 mx-1">•</span>
+                                      <span className="text-slate-500">{ed ? format(ed, 'dd/MM/yyyy') : '—'}</span>
+                                      <p className="text-slate-600 truncate">{entry.description || entry.category || 'Khoản chi'}</p>
+                                    </div>
+                                    <span className="font-bold text-rose-600 shrink-0">-{formatCurrency(entry.amount)}</span>
+                                  </div>
+                                );
+                              })}
+                            </div>
                           </div>
-                          <button
-                            onClick={async () => {
-                              if (window.confirm('Xóa giao dịch này?')) {
-                                await deleteTransaction(t.id);
-                              }
-                            }}
-                            className="p-1.5 text-slate-300 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all opacity-0 group-hover:opacity-100 focus:opacity-100"
-                            title="Xóa giao dịch"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
+                        )}
+
+                        {hasDeductions && isExpandedDeductions && (
+                          <div className="mx-3.5 mb-3.5 sm:mx-4 bg-violet-50/50 border border-violet-100 rounded-xl p-2.5 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold text-violet-900">
+                                Lịch sử trích khấu trừ từ khoản này ({t.deductions!.length}):
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                              {t.deductions!.map((d, idx) => {
+                                const dd = getDateObj(d.date);
+                                return (
+                                  <div key={d.childTransactionId || idx} className="flex items-center justify-between gap-2 bg-white rounded-lg px-2.5 py-1.5 border border-violet-100 text-[11px]">
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <span className="font-bold text-violet-800 truncate">{d.campaignName || 'Chi chung'}</span>
+                                        <span className="text-slate-400">•</span>
+                                        <span className="text-slate-500">{dd ? format(dd, 'dd/MM/yyyy') : '—'}</span>
+                                      </div>
+                                      {d.description && (
+                                        <p className="text-slate-600 truncate">{d.description}</p>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      <span className="font-bold text-rose-600">-{formatCurrency(d.amount)}</span>
+                                      {confirmRevertChildId === d.childTransactionId ? (
+                                        <div className="flex items-center gap-1">
+                                          <button
+                                            type="button"
+                                            disabled={revertingChildId === d.childTransactionId}
+                                            onClick={() => handleRevertCampaignDeduction(d.childTransactionId, t.id, d.amount)}
+                                            className="px-1.5 py-0.5 bg-amber-600 text-white rounded text-[10px] font-bold"
+                                          >
+                                            {revertingChildId === d.childTransactionId ? '...' : 'Hoàn'}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setConfirmRevertChildId(null)}
+                                            className="px-1.5 py-0.5 bg-slate-100 text-slate-600 rounded text-[10px] font-bold"
+                                          >
+                                            Hủy
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmRevertChildId(d.childTransactionId)}
+                                          className="px-1.5 py-0.5 text-[10px] font-bold text-amber-700 hover:bg-amber-50 rounded border border-amber-200"
+                                        >
+                                          Hoàn tác
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -1215,7 +1548,7 @@ export const Campaigns: React.FC<CampaignsProps> = ({
                   <div className="flex flex-wrap gap-1.5 mt-2">
                     {(txForm.type === 'income' 
                       ? ['Bán nấm sỉ', 'Bán nấm lẻ', 'Bán phôi thanh lý', 'Thu khác'] 
-                      : ['Mua phôi giống', 'Tiền điện nước tưới', 'Vật tư xịt khử khuẩn', 'Bao bì đóng gói', 'Nhân công hái']
+                      : ['Túi bóng', 'Nhân công', 'Nguyên vật liệu', 'Mua phôi giống', 'Tiền điện nước tưới']
                     ).map(tag => (
                       <button
                         key={tag}
@@ -1274,6 +1607,192 @@ export const Campaigns: React.FC<CampaignsProps> = ({
             </div>
           </div>
         )}
+
+        {/* MODAL: ASSIGN EXISTING EXPENSES TO THIS CAMPAIGN */}
+        {showAssignExistingModal && selectedCampaign && (() => {
+          const campaignIdSet = new Set(campaigns.map(c => c.id));
+          const allExpenses = transactions.filter(t => t.type === 'expense');
+          const unassignedList = allExpenses.filter(t => !t.campaignId || !campaignIdSet.has(t.campaignId));
+          const candidates = (
+            assignExistingScope === 'unassigned'
+              ? unassignedList
+              : allExpenses.filter(t => t.campaignId !== selectedCampaign.id)
+          ).filter(t => {
+            if (!assignExistingSearch.trim()) return true;
+            const q = assignExistingSearch.toLowerCase().trim();
+            return (
+              t.category?.toLowerCase().includes(q) ||
+              t.description?.toLowerCase().includes(q) ||
+              t.campaignName?.toLowerCase().includes(q) ||
+              String(t.amount || '').includes(q)
+            );
+          });
+          const selectedTotal = allExpenses
+            .filter(t => selectedExistingIds.includes(t.id))
+            .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+
+          return (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+              <div className="bg-white rounded-3xl max-w-xl w-full p-6 shadow-2xl border border-slate-100 space-y-4 max-h-[90vh] flex flex-col">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
+                  <div>
+                    <h3 className="font-extrabold text-slate-900 text-lg flex items-center gap-2">
+                      <Link2 className="w-5 h-5 text-indigo-600" />
+                      <span>Gán khoản đã chi vào {selectedCampaign.name}</span>
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Chọn các khoản đã chi từ Sổ Thu Chi (túi bóng, nhân công, nguyên vật liệu...)
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => setShowAssignExistingModal(false)}
+                    className="p-1.5 rounded-xl hover:bg-slate-100 text-slate-400 hover:text-slate-600"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2 shrink-0">
+                  <div className="flex p-1 bg-slate-100 rounded-xl shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => { setAssignExistingScope('unassigned'); setSelectedExistingIds([]); }}
+                      className={cn(
+                        "px-3 py-1.5 rounded-lg text-xs font-bold transition-all",
+                        assignExistingScope === 'unassigned' ? "bg-white text-emerald-700 shadow-xs" : "text-slate-500 hover:text-slate-800"
+                      )}
+                    >
+                      Chưa gán ({unassignedList.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setAssignExistingScope('all'); setSelectedExistingIds([]); }}
+                      className={cn(
+                        "px-3 py-1.5 rounded-lg text-xs font-bold transition-all",
+                        assignExistingScope === 'all' ? "bg-white text-indigo-700 shadow-xs" : "text-slate-500 hover:text-slate-800"
+                      )}
+                    >
+                      Tất cả khoản chi khác
+                    </button>
+                  </div>
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={assignExistingSearch}
+                      onChange={e => setAssignExistingSearch(e.target.value)}
+                      placeholder="Tìm túi bóng, nhân công..."
+                      className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex-1 overflow-y-auto border border-slate-200 rounded-2xl divide-y divide-slate-100 min-h-[180px] max-h-[320px]">
+                  {candidates.length > 0 ? (
+                    candidates.map(tx => {
+                      const isSel = selectedExistingIds.includes(tx.id);
+                      const d = getDateObj(tx.date);
+                      return (
+                        <div
+                          key={tx.id}
+                          onClick={() => setSelectedExistingIds(prev =>
+                            prev.includes(tx.id) ? prev.filter(id => id !== tx.id) : [...prev, tx.id]
+                          )}
+                          className={cn(
+                            "p-3 flex items-center justify-between gap-3 cursor-pointer transition-colors select-none",
+                            isSel ? "bg-emerald-50/70" : "hover:bg-slate-50"
+                          )}
+                        >
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <div className={cn("mt-0.5 shrink-0", isSel ? "text-emerald-600" : "text-slate-300")}>
+                              {isSel ? <CheckSquare className="w-5 h-5" /> : <Square className="w-5 h-5" />}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-bold text-xs text-slate-900">{tx.category || 'Khoản chi'}</span>
+                                <span className="text-[11px] text-slate-400">{d ? format(d, 'dd/MM/yyyy') : ''}</span>
+                                {tx.campaignName && (
+                                  <span className="px-1.5 py-0.5 bg-amber-50 text-amber-700 border border-amber-200 rounded text-[10px] font-bold">
+                                    Đang thuộc: {tx.campaignName}
+                                  </span>
+                                )}
+                              </div>
+                              {tx.description && (
+                                <p className="text-xs text-slate-500 truncate mt-0.5">{tx.description}</p>
+                              )}
+                            </div>
+                          </div>
+                          <span className="text-xs font-black text-rose-600 shrink-0">
+                            -{formatCurrency(tx.amount)}
+                          </span>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div className="p-8 text-center text-xs text-slate-400">
+                      Không có khoản chi nào phù hợp
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100 shrink-0">
+                  <span className="text-xs font-bold text-slate-600">
+                    {selectedExistingIds.length > 0
+                      ? `Đã chọn ${selectedExistingIds.length} khoản (${formatCurrency(selectedTotal)})`
+                      : 'Chọn các khoản muốn gán'}
+                  </span>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAssignExistingModal(false)}
+                      className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                    >
+                      Hủy
+                    </button>
+                    <button
+                      type="button"
+                      disabled={selectedExistingIds.length === 0 || isSubmitting}
+                      onClick={async () => {
+                        setIsSubmitting(true);
+                        try {
+                          await assignTransactionsToCampaign(selectedExistingIds, {
+                            id: selectedCampaign.id,
+                            name: selectedCampaign.name
+                          });
+                          setShowAssignExistingModal(false);
+                          setSelectedExistingIds([]);
+                        } finally {
+                          setIsSubmitting(false);
+                        }
+                      }}
+                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold shadow-sm"
+                    >
+                      {isSubmitting ? 'Đang gán...' : `Gán ${selectedExistingIds.length || ''} khoản`}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+        {/* MODAL: MERGE EXPENSES INSIDE CAMPAIGN */}
+        <MergeExpensesModal
+          isOpen={showMergeExpensesModal}
+          onClose={() => setShowMergeExpensesModal(false)}
+          expenses={transactions.filter(t => t.type === 'expense')}
+          campaigns={campaigns}
+          defaultCampaignId={selectedCampaign.id}
+        />
+
+        {/* MODAL: DEDUCT FROM PRIOR EXPENSE INSIDE CAMPAIGN */}
+        <DeductExpenseModal
+          isOpen={showDeductExpenseModal}
+          onClose={() => setShowDeductExpenseModal(false)}
+          expenses={transactions.filter(t => t.type === 'expense')}
+          campaigns={campaigns}
+          initialSourceTransactionId={deductSourceTxId}
+          defaultCampaignId={selectedCampaign.id}
+        />
       </div>
     );
   }

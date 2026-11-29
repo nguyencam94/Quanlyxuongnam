@@ -13,6 +13,45 @@
         "planId": { "type": "string" },
         "planTitle": { "type": "string" },
         "budgetItemId": { "type": "string" },
+        "campaignId": { "type": "string" },
+        "campaignName": { "type": "string" },
+        "mergedEntries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "amount": { "type": "number" },
+              "category": { "type": "string" },
+              "description": { "type": "string" },
+              "date": { "type": "string" },
+              "campaignId": { "type": "string" },
+              "campaignName": { "type": "string" },
+              "planId": { "type": "string" },
+              "planTitle": { "type": "string" },
+              "budgetItemId": { "type": "string" }
+            }
+          }
+        },
+        "originalAmount": { "type": "number" },
+        "deductedAmount": { "type": "number" },
+        "deductions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "childTransactionId": { "type": "string" },
+              "amount": { "type": "number" },
+              "category": { "type": "string" },
+              "description": { "type": "string" },
+              "date": { "type": "string" },
+              "campaignId": { "type": "string" },
+              "campaignName": { "type": "string" }
+            }
+          }
+        },
+        "deductedFromId": { "type": "string" },
+        "deductedFromCategory": { "type": "string" },
+        "deductedFromOriginalAmount": { "type": "number" },
         "createdBy": { "type": "string" }
       },
       "required": ["type", "amount", "date", "createdBy"]
@@ -121,6 +160,23 @@
         "totalBags": { "type": "number" },
         "expectedYield": { "type": "number" },
         "actualYield": { "type": "number" },
+        "budgetItems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "title": { "type": "string" },
+              "amount": { "type": "number" },
+              "category": { "type": "string" },
+              "isPaid": { "type": "boolean" },
+              "actualAmount": { "type": "number" },
+              "paidDate": { "type": "string" },
+              "notes": { "type": "string" }
+            }
+          }
+        },
+        "estimatedCost": { "type": "number" },
         "description": { "type": "string" },
         "notes": { "type": "string" },
         "createdBy": { "type": "string" },

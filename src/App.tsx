@@ -38,6 +38,8 @@ import {
   addTransaction,
   updateTransaction,
   deleteTransaction,
+  unmergeExpenseTransaction,
+  revertExpenseDeduction,
   addOrder,
   addWorker,
   addPlan,
@@ -105,14 +107,19 @@ import {
   SlidersHorizontal,
   Search,
   BarChart3,
-  Sprout
+  Sprout,
+  GitMerge,
+  Split,
+  Scissors
 } from 'lucide-react';
-import { PlanBudgetManager } from './components/PlanBudgetManager';
+import { CampaignBudgetManager } from './components/CampaignBudgetManager';
 import { ExtendPlanModal } from './components/ExtendPlanModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { TransactionOverview } from './components/TransactionOverview';
 import { Campaigns } from './components/Campaigns';
+import { MergeExpensesModal } from './components/MergeExpensesModal';
+import { DeductExpenseModal } from './components/DeductExpenseModal';
 
 // --- Types ---
 type Tab = 'dashboard' | 'campaigns' | 'plans' | 'transactions' | 'orders' | 'workers';
@@ -419,6 +426,25 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
     }
     await updatePlan(plan.id, updates);
   };
+
+  const filteredListPlans = useMemo(() => {
+    return plans.filter(p => {
+      if (listStatusFilter === 'todo' && p.status !== 'todo') return false;
+      if (listStatusFilter === 'in-progress' && p.status !== 'in-progress') return false;
+      if (listStatusFilter === 'done' && p.status !== 'done') return false;
+      if (listStatusFilter === 'overdue') {
+        const pEnd = getPlanEndDate(p);
+        if (!pEnd || !isPast(pEnd) || p.status === 'done') return false;
+      }
+      if (listSearch.trim()) {
+        const q = listSearch.toLowerCase().trim();
+        const matchTitle = (p.title || '').toLowerCase().includes(q);
+        const matchDesc = (p.description || '').toLowerCase().includes(q);
+        if (!matchTitle && !matchDesc) return false;
+      }
+      return true;
+    });
+  }, [plans, listStatusFilter, listSearch]);
 
   // Find active selected plan
   const activePlan = plans.find(p => p.id === selectedPlanId);
@@ -1071,25 +1097,6 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
     const pEnd = getPlanEndDate(p);
     return (pStart && isSameMonth(pStart, currentMonth)) || (pEnd && isSameMonth(pEnd, currentMonth));
   });
-
-  const filteredListPlans = useMemo(() => {
-    return plans.filter(p => {
-      if (listStatusFilter === 'todo' && p.status !== 'todo') return false;
-      if (listStatusFilter === 'in-progress' && p.status !== 'in-progress') return false;
-      if (listStatusFilter === 'done' && p.status !== 'done') return false;
-      if (listStatusFilter === 'overdue') {
-        const pEnd = getPlanEndDate(p);
-        if (!pEnd || !isPast(pEnd) || p.status === 'done') return false;
-      }
-      if (listSearch.trim()) {
-        const q = listSearch.toLowerCase().trim();
-        const matchTitle = (p.title || '').toLowerCase().includes(q);
-        const matchDesc = (p.description || '').toLowerCase().includes(q);
-        if (!matchTitle && !matchDesc) return false;
-      }
-      return true;
-    });
-  }, [plans, listStatusFilter, listSearch]);
 
   return (
     <div className="space-y-4 md:space-y-6">
@@ -2249,6 +2256,21 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
+  // State cho tính năng gộp nhiều khoản chi & xem/tách khoản đã gộp
+  const [showMergeModal, setShowMergeModal] = useState(false);
+  const [isSelectMergeMode, setIsSelectMergeMode] = useState(false);
+  const [selectedMergeIds, setSelectedMergeIds] = useState<string[]>([]);
+  const [expandedMergedTxIds, setExpandedMergedTxIds] = useState<Record<string, boolean>>({});
+  const [confirmUnmergeTxId, setConfirmUnmergeTxId] = useState<string | null>(null);
+  const [unmergingTxId, setUnmergingTxId] = useState<string | null>(null);
+
+  // State cho tính năng khấu trừ từ khoản chi trước đó
+  const [showDeductModal, setShowDeductModal] = useState(false);
+  const [deductModalSourceId, setDeductModalSourceId] = useState<string>('');
+  const [expandedDeductionTxIds, setExpandedDeductionTxIds] = useState<Record<string, boolean>>({});
+  const [confirmRevertChildId, setConfirmRevertChildId] = useState<string | null>(null);
+  const [revertingChildId, setRevertingChildId] = useState<string | null>(null);
+
   // Lưu trữ các hạng mục người dùng đã từng điền hoặc dùng vào LocalStorage
   const [customCategories, setCustomCategories] = useState<Record<'income' | 'expense', string[]>>(() => {
     try {
@@ -2391,12 +2413,13 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
   const totalExpense = transactions.filter((t: any) => t.type === 'expense').reduce((acc: number, t: any) => acc + (Number(t.amount) || 0), 0);
   const balance = totalIncome - totalExpense;
 
-  // --- Bộ lọc danh sách thu chi (Theo hạng mục, thời gian, kế hoạch, loại giao dịch, tìm kiếm) ---
+  // --- Bộ lọc danh sách thu chi (Theo hạng mục, thời gian, chiến dịch, kế hoạch, loại giao dịch, tìm kiếm) ---
   const [filterCategory, setFilterCategory] = useState<string>('all');
   const [filterTime, setFilterTime] = useState<'all' | 'today' | 'this_week' | 'this_month' | 'last_month' | 'custom'>('all');
   const [customStartDate, setCustomStartDate] = useState<string>('');
   const [customEndDate, setCustomEndDate] = useState<string>('');
   const [filterPlan, setFilterPlan] = useState<string>('all');
+  const [filterCampaign, setFilterCampaign] = useState<string>('all');
   const [filterType, setFilterType] = useState<'all' | 'income' | 'expense'>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
@@ -2447,6 +2470,19 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
         }
       }
 
+      // 3b. Lọc theo Chiến dịch
+      if (filterCampaign !== 'all') {
+        if (filterCampaign === 'with_campaign' && !t.campaignId) {
+          return false;
+        }
+        if (filterCampaign === 'no_campaign' && t.campaignId) {
+          return false;
+        }
+        if (filterCampaign !== 'with_campaign' && filterCampaign !== 'no_campaign' && t.campaignId !== filterCampaign) {
+          return false;
+        }
+      }
+
       // 4. Lọc theo Thời gian
       if (filterTime !== 'all') {
         let txDateStr = '';
@@ -2474,7 +2510,7 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
         }
       }
 
-      // 5. Tìm kiếm theo từ khóa (Mô tả, Hạng mục, Kế hoạch)
+      // 5. Tìm kiếm theo từ khóa (Mô tả, Hạng mục, Kế hoạch, Chiến dịch)
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
         const matchCategory = t.category?.toLowerCase().includes(q);
@@ -2488,11 +2524,12 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
 
       return true;
     });
-  }, [transactions, filterType, filterCategory, filterPlan, filterTime, customStartDate, customEndDate, searchQuery]);
+  }, [transactions, filterType, filterCategory, filterPlan, filterCampaign, filterTime, customStartDate, customEndDate, searchQuery]);
 
   const isFiltered = filterCategory !== 'all' || 
     filterTime !== 'all' || 
     filterPlan !== 'all' || 
+    filterCampaign !== 'all' ||
     filterType !== 'all' || 
     searchQuery.trim() !== '' || 
     Boolean(customStartDate) || 
@@ -2508,13 +2545,14 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
     setCustomStartDate('');
     setCustomEndDate('');
     setFilterPlan('all');
+    setFilterCampaign('all');
     setFilterType('all');
     setSearchQuery('');
   };
 
-  // Total planned budget from all plans
-  const totalPlanBudget = plans.reduce((sum, p) => {
-    const items = p.budgetItems || [];
+  // Total planned budget across all campaigns
+  const totalCampaignBudget = campaigns.reduce((sum, c) => {
+    const items = c.budgetItems || [];
     return sum + items.reduce((s: number, i: any) => s + (Number(i.amount) || 0), 0);
   }, 0);
 
@@ -2635,12 +2673,83 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
     if (!deletingTransaction || isDeleting) return;
     setIsDeleting(true);
     try {
-      await deleteTransaction(deletingTransaction.id);
+      if (deletingTransaction.deductedFromId) {
+        await revertExpenseDeduction({
+          childTransactionId: deletingTransaction.id,
+          deductedFromId: deletingTransaction.deductedFromId,
+          fallbackAmount: deletingTransaction.amount,
+        });
+      } else {
+        await deleteTransaction(deletingTransaction.id);
+      }
       setDeletingTransaction(null);
     } catch (err) {
       console.error('Error deleting transaction:', err);
     } finally {
       setIsDeleting(false);
+    }
+  };
+
+  const expenseTransactions = useMemo(() => {
+    return transactions.filter(t => t.type === 'expense');
+  }, [transactions]);
+
+  const deductableExpensesCount = useMemo(() => {
+    return expenseTransactions.filter(t => (Number(t.amount) || 0) > 0).length;
+  }, [expenseTransactions]);
+
+  const toggleMergeRowSelect = (txId: string) => {
+    setSelectedMergeIds(prev =>
+      prev.includes(txId) ? prev.filter(id => id !== txId) : [...prev, txId]
+    );
+  };
+
+  const toggleExpandMergedTx = (txId: string) => {
+    setExpandedMergedTxIds(prev => ({
+      ...prev,
+      [txId]: !prev[txId]
+    }));
+  };
+
+  const toggleExpandDeductionTx = (txId: string) => {
+    setExpandedDeductionTxIds(prev => ({
+      ...prev,
+      [txId]: !prev[txId]
+    }));
+  };
+
+  const handleOpenDeductModal = (sourceTxId = '') => {
+    setDeductModalSourceId(sourceTxId);
+    setShowDeductModal(true);
+  };
+
+  const handleRevertDeduction = async (params: {
+    childTransactionId: string;
+    deductedFromId?: string | null;
+    fallbackAmount?: number;
+  }) => {
+    if (revertingChildId) return;
+    setRevertingChildId(params.childTransactionId);
+    try {
+      await revertExpenseDeduction(params);
+      setConfirmRevertChildId(null);
+    } catch (err) {
+      console.error('Lỗi khi hoàn tác khấu trừ:', err);
+    } finally {
+      setRevertingChildId(null);
+    }
+  };
+
+  const handleUnmergeTx = async (tx: any) => {
+    if (unmergingTxId) return;
+    setUnmergingTxId(tx.id);
+    try {
+      await unmergeExpenseTransaction(tx);
+      setConfirmUnmergeTxId(null);
+    } catch (err) {
+      console.error('Lỗi khi tách khoản chi đã gộp:', err);
+    } finally {
+      setUnmergingTxId(null);
     }
   };
 
@@ -2650,10 +2759,10 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl md:text-2xl font-black text-slate-900 tracking-tight">Quản lý Thu Chi</h2>
-          <p className="text-slate-500 text-xs md:text-sm mt-0.5">Theo dõi dòng tiền thực tế & dự toán ngân sách theo kế hoạch</p>
+          <p className="text-slate-500 text-xs md:text-sm mt-0.5">Theo dõi dòng tiền thực tế, dự toán & chi phí theo từng chiến dịch</p>
         </div>
 
-        {/* Sub-tab Switcher: Tổng quan & Thống kê vs Sổ Thu Chi vs Dự Toán Chi Theo Kế Hoạch */}
+        {/* Sub-tab Switcher: Tổng quan & Thống kê vs Sổ Thu Chi vs Dự toán & Chi chiến dịch */}
         <div className="flex items-center p-1 bg-slate-200/70 rounded-2xl shrink-0 self-start sm:self-auto shadow-inner overflow-x-auto max-w-full">
           <button
             onClick={() => setSubTab('overview')}
@@ -2684,15 +2793,15 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
             className={cn(
               "flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs md:text-sm font-bold transition-all whitespace-nowrap",
               subTab === 'budget' 
-                ? "bg-white text-indigo-700 shadow-sm" 
+                ? "bg-white text-emerald-700 shadow-sm" 
                 : "text-slate-600 hover:text-slate-900"
             )}
           >
-            <Wallet className="w-4 h-4" />
-            <span>Dự toán theo kế hoạch</span>
-            {totalPlanBudget > 0 && (
-              <span className="px-1.5 py-0.2 text-[10px] font-black bg-indigo-100 text-indigo-700 rounded-md">
-                {formatCurrency(totalPlanBudget)}
+            <Sprout className="w-4 h-4" />
+            <span>Dự toán & Chi chiến dịch</span>
+            {totalCampaignBudget > 0 && (
+              <span className="px-1.5 py-0.2 text-[10px] font-black bg-emerald-100 text-emerald-700 rounded-md">
+                {formatCurrency(totalCampaignBudget)}
               </span>
             )}
           </button>
@@ -2704,6 +2813,7 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
         <TransactionOverview
           transactions={transactions}
           plans={plans}
+          campaigns={campaigns}
           onOpenAddTransaction={handleOpenAdd}
           onSwitchToActualList={(categoryFilter) => {
             if (categoryFilter) {
@@ -2713,7 +2823,7 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
           }}
         />
       ) : subTab === 'budget' ? (
-        <PlanBudgetManager plans={plans} transactions={transactions} />
+        <CampaignBudgetManager campaigns={campaigns} transactions={transactions} />
       ) : (
         <div className="space-y-4 md:space-y-6">
           {/* Quick Cashflow Summary Cards */}
@@ -2758,7 +2868,49 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
               </div>
               <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5">Các khoản thu chi tiền mặt, chuyển khoản đã thực hiện</p>
             </div>
-            <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              <button
+                type="button"
+                onClick={() => handleOpenDeductModal('')}
+                disabled={deductableExpensesCount === 0}
+                className="flex items-center justify-center gap-1.5 px-3 py-2 sm:px-3.5 sm:py-2.5 bg-amber-50 hover:bg-amber-100 disabled:opacity-45 disabled:cursor-not-allowed text-amber-800 border border-amber-200 rounded-xl text-xs sm:text-sm font-bold transition-all active:scale-95"
+                title="Khấu trừ 1 phần từ khoản đã chi trước đó cho chiến dịch mà không tăng tổng chi"
+              >
+                <Scissors className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <span>Khấu trừ chi</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (isSelectMergeMode) {
+                    setIsSelectMergeMode(false);
+                    setSelectedMergeIds([]);
+                  } else {
+                    setIsSelectMergeMode(true);
+                  }
+                }}
+                disabled={expenseTransactions.length < 2}
+                className={cn(
+                  "flex items-center justify-center gap-1.5 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed",
+                  isSelectMergeMode
+                    ? "bg-amber-100 text-amber-800 border border-amber-300"
+                    : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+                )}
+                title="Bật chế độ chọn nhiều khoản chi ngay trên danh sách để gộp"
+              >
+                <CheckSquare className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-indigo-600" />
+                <span>{isSelectMergeMode ? 'Hủy chọn' : 'Chọn để gộp'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowMergeModal(true)}
+                disabled={expenseTransactions.length < 2}
+                className="flex items-center justify-center gap-1.5 px-3 py-2 sm:px-3.5 sm:py-2.5 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-45 disabled:cursor-not-allowed text-indigo-700 border border-indigo-200 rounded-xl text-xs sm:text-sm font-bold transition-all active:scale-95"
+                title="Gộp nhiều khoản chi (VD: đặt cọc + thanh toán nốt) thành 1 khoản"
+              >
+                <GitMerge className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <span>Gộp khoản chi</span>
+              </button>
               <button 
                 onClick={() => setSubTab('overview')}
                 className="flex items-center justify-center gap-1.5 px-3 py-2 sm:px-3.5 sm:py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs sm:text-sm font-bold transition-all active:scale-95"
@@ -2776,6 +2928,45 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
             </div>
           </div>
 
+          {/* Selection Action Banner when selecting rows to merge */}
+          {isSelectMergeMode && (
+            <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-3 sm:px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 animate-in fade-in duration-200">
+              <div className="flex items-center gap-2 text-xs sm:text-sm text-indigo-900 font-semibold">
+                <GitMerge className="w-4 h-4 text-indigo-600 shrink-0" />
+                <span>
+                  {selectedMergeIds.length === 0
+                    ? 'Tick chọn từ 2 khoản chi trở lên bên dưới để gộp thành 1 khoản duy nhất.'
+                    : `Đã chọn ${selectedMergeIds.length} khoản chi (${formatCurrency(
+                        transactions
+                          .filter(t => selectedMergeIds.includes(t.id))
+                          .reduce((s, t) => s + (Number(t.amount) || 0), 0)
+                      )})`}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsSelectMergeMode(false);
+                    setSelectedMergeIds([]);
+                  }}
+                  className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-xl text-xs font-bold"
+                >
+                  Đóng
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedMergeIds.length < 2}
+                  onClick={() => setShowMergeModal(true)}
+                  className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5"
+                >
+                  <GitMerge className="w-3.5 h-3.5" />
+                  <span>Gộp {selectedMergeIds.length > 0 ? `${selectedMergeIds.length} khoản` : ''} ngay</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Advanced Filter Toolbar: Hạng mục, Thời gian, Kế hoạch, Loại, Tìm kiếm */}
           <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs space-y-3">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -2786,7 +2977,7 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Tìm theo hạng mục, ghi chú, kế hoạch..."
+                  placeholder="Tìm theo hạng mục, ghi chú, chiến dịch..."
                   className="w-full pl-9 pr-9 py-2.5 text-base sm:text-sm rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none transition-all placeholder:text-slate-400 bg-slate-50/60 focus:bg-white min-h-[44px]"
                 />
                 {searchQuery && (
@@ -2834,8 +3025,8 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
               </div>
             </div>
 
-            {/* Dropdown Filters: Hạng mục, Thời gian, Kế hoạch */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-100">
+            {/* Dropdown Filters: Hạng mục, Thời gian, Chiến dịch, Kế hoạch */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2 border-t border-slate-100">
               {/* 1. Lọc theo Hạng mục */}
               <div>
                 <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1 flex items-center justify-between">
@@ -2890,7 +3081,39 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
                 </select>
               </div>
 
-              {/* 3. Lọc theo Kế hoạch */}
+              {/* 3. Lọc theo Chiến dịch */}
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1 flex items-center justify-between">
+                  <span className="flex items-center gap-1">
+                    <Sprout className="w-3 h-3 text-emerald-600" />
+                    Chiến dịch
+                  </span>
+                  {filterCampaign !== 'all' && (
+                    <span className="text-[10px] text-emerald-700 font-bold lowercase">đang lọc</span>
+                  )}
+                </label>
+                <select
+                  value={filterCampaign}
+                  onChange={(e) => setFilterCampaign(e.target.value)}
+                  className={cn(
+                    "w-full px-3 py-2.5 rounded-xl border text-base sm:text-sm font-medium outline-none focus:ring-2 focus:ring-emerald-500 transition-all bg-white min-h-[44px]",
+                    filterCampaign !== 'all' ? "border-emerald-400 bg-emerald-50/40 text-emerald-900 font-bold" : "border-slate-200 text-slate-700"
+                  )}
+                >
+                  <option value="all">Tất cả giao dịch</option>
+                  <option value="with_campaign">Đã gắn chiến dịch</option>
+                  <option value="no_campaign">Chưa gắn chiến dịch</option>
+                  {campaigns.length > 0 && (
+                    <optgroup label="Chọn từng chiến dịch:">
+                      {campaigns.map((c: any) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </div>
+
+              {/* 4. Lọc theo Kế hoạch */}
               <div>
                 <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1 flex items-center justify-between">
                   <span className="flex items-center gap-1">
@@ -2910,8 +3133,8 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
                   )}
                 >
                   <option value="all">Tất cả giao dịch</option>
-                  <option value="with_plan">Chi thuộc kế hoạch (Dự toán)</option>
-                  <option value="no_plan">Chi độc lập (Ngoài kế hoạch)</option>
+                  <option value="with_plan">Chi thuộc kế hoạch</option>
+                  <option value="no_plan">Chi độc lập</option>
                   {plans.length > 0 && (
                     <optgroup label="Chọn từng kế hoạch cụ thể:">
                       {plans.map(p => (
@@ -2998,10 +3221,36 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
           <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
             {/* Mobile View: Transaction Cards list */}
             <div className="block md:hidden divide-y divide-slate-100">
-              {filteredTransactions.map((t) => (
-                <div key={t.id} className="p-3.5 sm:p-4 flex flex-col gap-2 hover:bg-slate-50/50 transition-colors">
+              {filteredTransactions.map((t) => {
+                const isMerged = Array.isArray(t.mergedEntries) && t.mergedEntries.length > 1;
+                const isExpandedMerged = Boolean(expandedMergedTxIds[t.id]);
+                const hasDeductions = Array.isArray(t.deductions) && t.deductions.length > 0;
+                const isExpandedDeductions = Boolean(expandedDeductionTxIds[t.id]);
+                const isDeductedChild = Boolean(t.deductedFromId);
+                const isSelectedForMerge = selectedMergeIds.includes(t.id);
+                const canMergeRow = t.type === 'expense' && !hasDeductions;
+
+                return (
+                <div
+                  key={t.id}
+                  onClick={() => {
+                    if (isSelectMergeMode && canMergeRow) {
+                      toggleMergeRowSelect(t.id);
+                    }
+                  }}
+                  className={cn(
+                    "p-3.5 sm:p-4 flex flex-col gap-2 transition-colors",
+                    isSelectMergeMode && canMergeRow ? "cursor-pointer" : "",
+                    isSelectedForMerge ? "bg-indigo-50/70" : "hover:bg-slate-50/50"
+                  )}
+                >
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
+                      {isSelectMergeMode && canMergeRow && (
+                        <span className={cn("shrink-0", isSelectedForMerge ? "text-indigo-600" : "text-slate-300")}>
+                          {isSelectedForMerge ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4" />}
+                        </span>
+                      )}
                       <span className="text-[11px] font-semibold text-slate-400">{getFormattedTxDate(t.date)}</span>
                       <span className={cn(
                         "px-2 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wider",
@@ -3011,7 +3260,18 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
                       </span>
                     </div>
                     {/* Action buttons on Mobile with touch ergonomics */}
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                      {t.type === 'expense' && (Number(t.amount) || 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenDeductModal(t.id)}
+                          className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 rounded-xl transition-colors min-h-[36px] active:scale-95 touch-manipulation"
+                          title="Khấu trừ 1 phần từ khoản chi này cho chiến dịch"
+                        >
+                          <Scissors className="w-3.5 h-3.5" />
+                          <span>Khấu trừ</span>
+                        </button>
+                      )}
                       <button 
                         onClick={() => handleOpenEdit(t)}
                         className="flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 rounded-xl transition-colors min-h-[36px] active:scale-95 touch-manipulation"
@@ -3033,28 +3293,199 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-bold text-slate-900 truncate">{t.category}</p>
                       {t.description && <p className="text-xs text-slate-500 mt-0.5 break-words">{t.description}</p>}
-                      {t.planTitle && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md mt-1 mr-1 border border-indigo-100">
-                          <Calendar className="w-2.5 h-2.5" />
-                          <span>Kế hoạch: {t.planTitle}</span>
-                        </span>
-                      )}
-                      {t.campaignName && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md mt-1 border border-emerald-100">
-                          <Sprout className="w-2.5 h-2.5" />
-                          <span>Vụ: {t.campaignName}</span>
-                        </span>
+                      <div className="flex flex-wrap items-center gap-1 mt-1">
+                        {hasDeductions && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleExpandDeductionTx(t.id);
+                            }}
+                            className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 px-2 py-0.5 rounded-md border border-amber-200 transition-colors"
+                          >
+                            <Scissors className="w-2.5 h-2.5" />
+                            <span>
+                              Gốc {formatCurrency(t.originalAmount || ((Number(t.amount) || 0) + (Number(t.deductedAmount) || 0)))} • Đã khấu trừ {formatCurrency(t.deductedAmount || 0)} ({t.deductions.length})
+                            </span>
+                            {isExpandedDeductions ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                          </button>
+                        )}
+                        {isDeductedChild && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+                            <Scissors className="w-2.5 h-2.5" />
+                            <span>
+                              Khấu trừ từ: {t.deductedFromCategory || 'Khoản trước'}
+                              {t.deductedFromOriginalAmount ? ` (Gốc ${formatCurrency(t.deductedFromOriginalAmount)})` : ''}
+                            </span>
+                          </span>
+                        )}
+                        {isMerged && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleExpandMergedTx(t.id);
+                            }}
+                            className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded-md border border-indigo-200 transition-colors"
+                          >
+                            <GitMerge className="w-2.5 h-2.5" />
+                            <span>Gộp từ {t.mergedEntries.length} lần chi</span>
+                            {isExpandedMerged ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                          </button>
+                        )}
+                        {t.planTitle && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
+                            <Calendar className="w-2.5 h-2.5" />
+                            <span>Kế hoạch: {t.planTitle}</span>
+                          </span>
+                        )}
+                        {t.campaignName && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-100">
+                            <Sprout className="w-2.5 h-2.5" />
+                            <span>Vụ: {t.campaignName}</span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className={cn(
+                        "text-sm sm:text-base font-extrabold",
+                        t.type === 'income' ? "text-emerald-600" : Number(t.amount) === 0 && hasDeductions ? "text-slate-400" : "text-red-600"
+                      )}>
+                        {t.type === 'income' ? '+' : '-'}{formatCurrency(t.amount)}
+                      </p>
+                      {Number(t.amount) === 0 && hasDeductions && (
+                        <span className="text-[10px] font-bold text-amber-700 block">Đã khấu trừ hết</span>
                       )}
                     </div>
-                    <p className={cn(
-                      "text-sm sm:text-base font-extrabold shrink-0 text-right",
-                      t.type === 'income' ? "text-emerald-600" : "text-red-600"
-                    )}>
-                      {t.type === 'income' ? '+' : '-'}{formatCurrency(t.amount)}
-                    </p>
                   </div>
+
+                  {/* Expanded Deductions List (Mobile) */}
+                  {hasDeductions && isExpandedDeductions && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="mt-1 bg-amber-50/50 border border-amber-200/80 rounded-xl p-2.5 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-amber-900">
+                          Đã trích {t.deductions.length} khoản khấu trừ (tổng {formatCurrency(t.deductedAmount || 0)}):
+                        </span>
+                        {(Number(t.amount) || 0) > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenDeductModal(t.id)}
+                            className="text-[10px] font-bold text-amber-800 bg-white hover:bg-amber-100 px-2 py-0.5 rounded border border-amber-300"
+                          >
+                            + Trích thêm
+                          </button>
+                        )}
+                      </div>
+                      {t.deductions.map((ded: any, idx: number) => (
+                        <div key={ded.childTransactionId || idx} className="flex items-start justify-between gap-2 text-[11px] bg-white rounded-lg px-2.5 py-1.5 border border-amber-100">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap font-bold text-slate-800">
+                              <span>{ded.campaignName || 'Chi chung'}</span>
+                              <span className="text-slate-400">•</span>
+                              <span className="text-slate-500 font-medium">{getFormattedTxDate(ded.date)}</span>
+                            </div>
+                            <p className="text-slate-600 break-words">{ded.description || ded.category}</p>
+                          </div>
+                          <div className="text-right shrink-0 flex flex-col items-end gap-1">
+                            <span className="font-bold text-amber-700">{formatCurrency(ded.amount)}</span>
+                            {confirmRevertChildId === ded.childTransactionId ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={revertingChildId === ded.childTransactionId}
+                                  onClick={() => handleRevertDeduction({
+                                    childTransactionId: ded.childTransactionId,
+                                    deductedFromId: t.id,
+                                    fallbackAmount: ded.amount
+                                  })}
+                                  className="px-1.5 py-0.5 bg-amber-600 text-white rounded text-[10px] font-bold"
+                                >
+                                  {revertingChildId === ded.childTransactionId ? 'Đang hoàn...' : 'Hoàn lại'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmRevertChildId(null)}
+                                  className="px-1.5 py-0.5 bg-slate-100 text-slate-600 rounded text-[10px] font-bold"
+                                >
+                                  Hủy
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmRevertChildId(ded.childTransactionId)}
+                                className="text-[10px] font-bold text-slate-500 hover:text-amber-700 underline"
+                              >
+                                Hoàn tác
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Expanded Merged Installments (Mobile) */}
+                  {isMerged && isExpandedMerged && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="mt-1 bg-indigo-50/50 border border-indigo-100 rounded-xl p-2.5 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-indigo-900">Chi tiết các lần chi đã gộp:</span>
+                        {hasDeductions ? (
+                          <span className="text-[10px] font-semibold text-amber-700">
+                            Hoàn tác các khoản khấu trừ trước để tách lại
+                          </span>
+                        ) : confirmUnmergeTxId === t.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={unmergingTxId === t.id}
+                              onClick={() => handleUnmergeTx(t)}
+                              className="px-2 py-0.5 bg-amber-600 text-white rounded text-[10px] font-bold"
+                            >
+                              {unmergingTxId === t.id ? 'Đang tách...' : 'Xác nhận tách'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmUnmergeTxId(null)}
+                              className="px-2 py-0.5 bg-white text-slate-600 border border-slate-200 rounded text-[10px] font-bold"
+                            >
+                              Hủy
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmUnmergeTxId(t.id)}
+                            className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700 hover:text-amber-800 bg-amber-50 hover:bg-amber-100 px-2 py-0.5 rounded border border-amber-200"
+                          >
+                            <Split className="w-2.5 h-2.5" />
+                            <span>Tách lại</span>
+                          </button>
+                        )}
+                      </div>
+                      {t.mergedEntries.map((entry: any, idx: number) => (
+                        <div key={idx} className="flex items-start justify-between gap-2 text-[11px] bg-white rounded-lg px-2.5 py-1.5 border border-indigo-100/70">
+                          <div className="min-w-0">
+                            <span className="font-bold text-slate-800">Lần {idx + 1}</span>
+                            <span className="text-slate-400 mx-1">•</span>
+                            <span className="text-slate-500">{getFormattedTxDate(entry.date)}</span>
+                            <p className="text-slate-600 break-words">{entry.description || entry.category || 'Khoản chi'}</p>
+                          </div>
+                          <span className="font-bold text-rose-600 shrink-0">-{formatCurrency(entry.amount)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              ))}
+                );
+              })}
               {filteredTransactions.length === 0 && (
                 <div className="p-8 text-center text-slate-400 text-xs">
                   {isFiltered ? (
@@ -3079,6 +3510,9 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
               <table className="w-full text-left">
                 <thead className="bg-slate-50 border-b border-slate-100">
                   <tr>
+                    {isSelectMergeMode && (
+                      <th className="pl-5 pr-2 py-4 w-10 text-xs font-bold text-slate-500 uppercase">Gộp</th>
+                    )}
                     <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">Ngày</th>
                     <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">Loại</th>
                     <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">Hạng mục</th>
@@ -3088,8 +3522,40 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredTransactions.map((t) => (
-                    <tr key={t.id} className="hover:bg-slate-50/50 transition-colors group">
+                  {filteredTransactions.map((t) => {
+                    const isMerged = Array.isArray(t.mergedEntries) && t.mergedEntries.length > 1;
+                    const isExpandedMerged = Boolean(expandedMergedTxIds[t.id]);
+                    const hasDeductions = Array.isArray(t.deductions) && t.deductions.length > 0;
+                    const isExpandedDeductions = Boolean(expandedDeductionTxIds[t.id]);
+                    const isDeductedChild = Boolean(t.deductedFromId);
+                    const isSelectedForMerge = selectedMergeIds.includes(t.id);
+                    const canMergeRow = t.type === 'expense' && !hasDeductions;
+
+                    return (
+                    <React.Fragment key={t.id}>
+                    <tr
+                      onClick={() => {
+                        if (isSelectMergeMode && canMergeRow) {
+                          toggleMergeRowSelect(t.id);
+                        }
+                      }}
+                      className={cn(
+                        "transition-colors group",
+                        isSelectMergeMode && canMergeRow ? "cursor-pointer" : "",
+                        isSelectedForMerge ? "bg-indigo-50/70" : "hover:bg-slate-50/50"
+                      )}
+                    >
+                      {isSelectMergeMode && (
+                        <td className="pl-5 pr-2 py-4">
+                          {canMergeRow ? (
+                            <span className={cn("inline-flex", isSelectedForMerge ? "text-indigo-600" : "text-slate-300")}>
+                              {isSelectedForMerge ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4" />}
+                            </span>
+                          ) : (
+                            <span className="text-[10px] text-slate-300">—</span>
+                          )}
+                        </td>
+                      )}
                       <td className="px-6 py-4 text-sm text-slate-600">{getFormattedTxDate(t.date)}</td>
                       <td className="px-6 py-4">
                         <span className={cn(
@@ -3103,28 +3569,84 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
                       <td className="px-6 py-4 text-sm text-slate-500">
                         <div>
                           <p className="text-slate-800 font-medium">{t.description || '—'}</p>
-                          {t.planTitle && (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md mt-1 mr-1.5 border border-indigo-100">
-                              <Calendar className="w-3 h-3" />
-                              <span>Thuộc: {t.planTitle}</span>
-                            </span>
-                          )}
-                          {t.campaignName && (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md mt-1 border border-emerald-100">
-                              <Sprout className="w-3 h-3" />
-                              <span>Vụ: {t.campaignName}</span>
-                            </span>
-                          )}
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                            {hasDeductions && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleExpandDeductionTx(t.id);
+                                }}
+                                className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 px-2 py-0.5 rounded-md border border-amber-200 transition-colors"
+                              >
+                                <Scissors className="w-3 h-3" />
+                                <span>
+                                  Gốc {formatCurrency(t.originalAmount || ((Number(t.amount) || 0) + (Number(t.deductedAmount) || 0)))} • Đã khấu trừ {formatCurrency(t.deductedAmount || 0)} ({t.deductions.length})
+                                </span>
+                                {isExpandedDeductions ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                              </button>
+                            )}
+                            {isDeductedChild && (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+                                <Scissors className="w-3 h-3" />
+                                <span>
+                                  Khấu trừ từ: {t.deductedFromCategory || 'Khoản trước'}
+                                  {t.deductedFromOriginalAmount ? ` (Gốc ${formatCurrency(t.deductedFromOriginalAmount)})` : ''}
+                                </span>
+                              </span>
+                            )}
+                            {isMerged && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleExpandMergedTx(t.id);
+                                }}
+                                className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded-md border border-indigo-200 transition-colors"
+                              >
+                                <GitMerge className="w-3 h-3" />
+                                <span>Gộp từ {t.mergedEntries.length} lần chi</span>
+                                {isExpandedMerged ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                              </button>
+                            )}
+                            {t.planTitle && (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
+                                <Calendar className="w-3 h-3" />
+                                <span>Thuộc: {t.planTitle}</span>
+                              </span>
+                            )}
+                            {t.campaignName && (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-100">
+                                <Sprout className="w-3 h-3" />
+                                <span>Vụ: {t.campaignName}</span>
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </td>
-                      <td className={cn(
-                        "px-6 py-4 text-sm font-black text-right",
-                        t.type === 'income' ? "text-emerald-600" : "text-red-600"
-                      )}>
-                        {t.type === 'income' ? '+' : '-'}{formatCurrency(t.amount)}
-                      </td>
                       <td className="px-6 py-4 text-right">
+                        <span className={cn(
+                          "text-sm font-black",
+                          t.type === 'income' ? "text-emerald-600" : Number(t.amount) === 0 && hasDeductions ? "text-slate-400" : "text-red-600"
+                        )}>
+                          {t.type === 'income' ? '+' : '-'}{formatCurrency(t.amount)}
+                        </span>
+                        {Number(t.amount) === 0 && hasDeductions && (
+                          <span className="text-[10px] font-bold text-amber-700 block">Đã khấu trừ hết</span>
+                        )}
+                      </td>
+                      <td className="px-6 py-4 text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1.5">
+                          {t.type === 'expense' && (Number(t.amount) || 0) > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenDeductModal(t.id)}
+                              className="p-2 text-slate-400 hover:text-amber-700 hover:bg-amber-50 rounded-xl transition-all"
+                              title="Khấu trừ 1 phần từ khoản chi này cho chiến dịch"
+                            >
+                              <Scissors className="w-4 h-4" />
+                            </button>
+                          )}
                           <button 
                             onClick={() => handleOpenEdit(t)}
                             className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-xl transition-all"
@@ -3142,10 +3664,154 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    {hasDeductions && isExpandedDeductions && (
+                      <tr className="bg-amber-50/40">
+                        <td colSpan={isSelectMergeMode ? 7 : 6} className="px-6 py-3">
+                          <div className="bg-white border border-amber-200 rounded-xl p-3 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
+                                <Scissors className="w-3.5 h-3.5 text-amber-600" />
+                                <span>
+                                  Đã trích {t.deductions.length} khoản khấu trừ (tổng {formatCurrency(t.deductedAmount || 0)}) từ khoản gốc {formatCurrency(t.originalAmount || ((Number(t.amount) || 0) + (Number(t.deductedAmount) || 0)))}
+                                </span>
+                              </span>
+                              {(Number(t.amount) || 0) > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenDeductModal(t.id)}
+                                  className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-xs font-bold transition-colors"
+                                >
+                                  + Khấu trừ thêm
+                                </button>
+                              )}
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              {t.deductions.map((ded: any, idx: number) => (
+                                <div key={ded.childTransactionId || idx} className="flex items-center justify-between gap-3 bg-slate-50 rounded-lg px-3 py-2 border border-slate-100 text-xs">
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5 font-bold text-slate-800 flex-wrap">
+                                      <span>{ded.campaignName || 'Chi chung'}</span>
+                                      <span className="text-slate-400">•</span>
+                                      <span className="text-slate-500 font-semibold">{getFormattedTxDate(ded.date)}</span>
+                                    </div>
+                                    <p className="text-slate-600 truncate mt-0.5">
+                                      {ded.description || ded.category || 'Khoản khấu trừ'}
+                                    </p>
+                                  </div>
+                                  <div className="text-right shrink-0 flex items-center gap-2">
+                                    <span className="font-black text-amber-700">
+                                      {formatCurrency(ded.amount)}
+                                    </span>
+                                    {confirmRevertChildId === ded.childTransactionId ? (
+                                      <div className="flex items-center gap-1">
+                                        <button
+                                          type="button"
+                                          disabled={revertingChildId === ded.childTransactionId}
+                                          onClick={() => handleRevertDeduction({
+                                            childTransactionId: ded.childTransactionId,
+                                            deductedFromId: t.id,
+                                            fallbackAmount: ded.amount
+                                          })}
+                                          className="px-2 py-0.5 bg-amber-600 text-white rounded text-[11px] font-bold"
+                                        >
+                                          {revertingChildId === ded.childTransactionId ? 'Đang hoàn...' : 'Xác nhận'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmRevertChildId(null)}
+                                          className="px-2 py-0.5 bg-slate-200 text-slate-700 rounded text-[11px] font-bold"
+                                        >
+                                          Hủy
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmRevertChildId(ded.childTransactionId)}
+                                        className="px-2 py-0.5 bg-white hover:bg-amber-50 text-slate-600 hover:text-amber-800 border border-slate-200 rounded text-[11px] font-bold"
+                                      >
+                                        Hoàn tác
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    {isMerged && isExpandedMerged && (
+                      <tr className="bg-indigo-50/40">
+                        <td colSpan={isSelectMergeMode ? 7 : 6} className="px-6 py-3">
+                          <div className="bg-white border border-indigo-100 rounded-xl p-3 space-y-2">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-bold text-indigo-900 flex items-center gap-1.5">
+                                <GitMerge className="w-3.5 h-3.5 text-indigo-600" />
+                                <span>Lịch sử {t.mergedEntries.length} lần chi đã gộp thành khoản này</span>
+                              </span>
+                              {hasDeductions ? (
+                                <span className="text-xs font-semibold text-amber-700">
+                                  Hoàn tác các khoản khấu trừ trước để tách lại
+                                </span>
+                              ) : confirmUnmergeTxId === t.id ? (
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={unmergingTxId === t.id}
+                                    onClick={() => handleUnmergeTx(t)}
+                                    className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold"
+                                  >
+                                    {unmergingTxId === t.id ? 'Đang tách...' : 'Xác nhận tách lại'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmUnmergeTxId(null)}
+                                    className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-bold"
+                                  >
+                                    Hủy
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmUnmergeTxId(t.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-xs font-bold transition-colors"
+                                >
+                                  <Split className="w-3.5 h-3.5" />
+                                  <span>Tách thành {t.mergedEntries.length} khoản riêng</span>
+                                </button>
+                              )}
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              {t.mergedEntries.map((entry: any, idx: number) => (
+                                <div key={idx} className="flex items-center justify-between gap-3 bg-slate-50 rounded-lg px-3 py-2 border border-slate-100 text-xs">
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5 font-bold text-slate-800">
+                                      <span>Lần {idx + 1}</span>
+                                      <span className="text-slate-400">•</span>
+                                      <span className="text-slate-500 font-semibold">{getFormattedTxDate(entry.date)}</span>
+                                    </div>
+                                    <p className="text-slate-600 truncate mt-0.5">
+                                      {entry.description || entry.category || 'Khoản chi'}
+                                    </p>
+                                  </div>
+                                  <span className="font-black text-rose-600 shrink-0">
+                                    -{formatCurrency(entry.amount)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    </React.Fragment>
+                    );
+                  })}
                   {filteredTransactions.length === 0 && (
                     <tr>
-                      <td colSpan={6} className="px-6 py-12 text-center text-slate-400">
+                      <td colSpan={isSelectMergeMode ? 7 : 6} className="px-6 py-12 text-center text-slate-400">
                         {isFiltered ? (
                           <div className="space-y-2">
                             <p className="font-semibold text-slate-600">Không tìm thấy giao dịch nào phù hợp với bộ lọc</p>
@@ -3480,6 +4146,11 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
                 <br />
                 Ngày: <span className="font-semibold text-slate-700">{getFormattedTxDate(deletingTransaction.date)}</span>
               </p>
+              {deletingTransaction.deductedFromId && (
+                <div className="mb-4 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-800 text-left">
+                  Đây là khoản chi khấu trừ từ khoản <strong>{deletingTransaction.deductedFromCategory || 'trước đó'}</strong>. Khi xóa, số tiền <strong>{formatCurrency(deletingTransaction.amount)}</strong> sẽ được hoàn trả lại vào khoản chi gốc.
+                </div>
+              )}
               <div className="flex gap-2">
                 <button
                   type="button"
@@ -3503,6 +4174,29 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
           </div>
         )}
       </AnimatePresence>
+
+      {/* Modal: Gộp nhiều khoản chi thành 1 */}
+      <MergeExpensesModal
+        isOpen={showMergeModal}
+        onClose={() => setShowMergeModal(false)}
+        expenses={expenseTransactions}
+        campaigns={campaigns}
+        initialSelectedIds={selectedMergeIds}
+        availableCategories={transactionCategories}
+        onSuccess={() => {
+          setIsSelectMergeMode(false);
+          setSelectedMergeIds([]);
+        }}
+      />
+
+      {/* Modal: Khấu trừ từ khoản chi trước đó */}
+      <DeductExpenseModal
+        isOpen={showDeductModal}
+        onClose={() => setShowDeductModal(false)}
+        expenses={expenseTransactions}
+        campaigns={campaigns}
+        initialSourceTransactionId={deductModalSourceId}
+      />
     </div>
   );
 };

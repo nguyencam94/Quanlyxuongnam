@@ -8,7 +8,9 @@ import {
   deleteDoc, 
   doc, 
   Timestamp,
-  where
+  where,
+  writeBatch,
+  runTransaction
 } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 
@@ -121,6 +123,331 @@ export const deleteTransaction = async (transactionId: string) => {
     await deleteDoc(doc(db, 'transactions', transactionId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `transactions/${transactionId}`);
+  }
+};
+
+export const assignTransactionsToCampaign = async (
+  transactionIds: string[],
+  campaign: { id: string; name: string } | null
+) => {
+  if (!transactionIds || transactionIds.length === 0) return;
+  try {
+    const chunkSize = 400;
+    for (let i = 0; i < transactionIds.length; i += chunkSize) {
+      const chunk = transactionIds.slice(i, i + chunkSize);
+      const batch = writeBatch(db);
+      chunk.forEach((txId) => {
+        const transRef = doc(db, 'transactions', txId);
+        batch.update(transRef, {
+          campaignId: campaign ? campaign.id : null,
+          campaignName: campaign ? campaign.name : null
+        });
+      });
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'transactions/assign-campaign');
+  }
+};
+
+const toSafeDate = (val: any): Date => {
+  if (!val) return new Date();
+  if (val.toDate && typeof val.toDate === 'function') return val.toDate();
+  if (val instanceof Date) return isNaN(val.getTime()) ? new Date() : val;
+  if (typeof val === 'string') {
+    const dateOnlyMatch = val.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (dateOnlyMatch) {
+      return new Date(
+        parseInt(dateOnlyMatch[1], 10),
+        parseInt(dateOnlyMatch[2], 10) - 1,
+        parseInt(dateOnlyMatch[3], 10),
+        12, 0, 0
+      );
+    }
+    const d = new Date(val);
+    return isNaN(d.getTime()) ? new Date() : d;
+  }
+  return new Date();
+};
+
+export const mergeExpenseTransactions = async (params: {
+  sourceTransactions: any[];
+  category: string;
+  description: string;
+  date: string;
+  campaign?: { id: string; name: string } | null;
+}) => {
+  const { sourceTransactions, category, description, date, campaign } = params;
+  if (!sourceTransactions || sourceTransactions.length < 2) return;
+
+  try {
+    // Flatten any previously merged transactions so installment history remains clean
+    const flattenedEntries: any[] = [];
+    sourceTransactions.forEach((tx) => {
+      if (Array.isArray(tx.mergedEntries) && tx.mergedEntries.length > 0) {
+        tx.mergedEntries.forEach((entry: any) => {
+          flattenedEntries.push({
+            amount: Number(entry.amount) || 0,
+            category: entry.category || tx.category || '',
+            description: entry.description || '',
+            date: entry.date || toSafeDate(tx.date).toISOString(),
+            campaignId: entry.campaignId ?? tx.campaignId ?? null,
+            campaignName: entry.campaignName ?? tx.campaignName ?? null,
+            planId: entry.planId ?? tx.planId ?? null,
+            planTitle: entry.planTitle ?? tx.planTitle ?? null,
+            budgetItemId: entry.budgetItemId ?? tx.budgetItemId ?? null,
+          });
+        });
+      } else {
+        flattenedEntries.push({
+          amount: Number(tx.amount) || 0,
+          category: tx.category || '',
+          description: tx.description || '',
+          date: toSafeDate(tx.date).toISOString(),
+          campaignId: tx.campaignId ?? null,
+          campaignName: tx.campaignName ?? null,
+          planId: tx.planId ?? null,
+          planTitle: tx.planTitle ?? null,
+          budgetItemId: tx.budgetItemId ?? null,
+        });
+      }
+    });
+
+    // Chronological order (Lần 1 -> Lần 2 -> ...)
+    flattenedEntries.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+
+    const totalAmount = flattenedEntries.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+    const mergedDate = toSafeDate(date);
+
+    // Inherit planId/budgetItemId if all or single source had one
+    const firstWithPlan = sourceTransactions.find(t => t.planId);
+    const firstWithBudget = sourceTransactions.find(t => t.budgetItemId);
+
+    const newTxPayload: any = {
+      type: 'expense',
+      amount: totalAmount,
+      category: category.trim() || sourceTransactions[0]?.category || 'Khoản chi gộp',
+      description: description.trim(),
+      date: Timestamp.fromDate(mergedDate),
+      mergedEntries: flattenedEntries,
+      createdBy: auth.currentUser?.uid || sourceTransactions[0]?.createdBy || '',
+    };
+
+    if (campaign) {
+      newTxPayload.campaignId = campaign.id;
+      newTxPayload.campaignName = campaign.name;
+    } else {
+      newTxPayload.campaignId = null;
+      newTxPayload.campaignName = null;
+    }
+
+    if (firstWithPlan) {
+      newTxPayload.planId = firstWithPlan.planId;
+      newTxPayload.planTitle = firstWithPlan.planTitle || '';
+    }
+    if (firstWithBudget) {
+      newTxPayload.budgetItemId = firstWithBudget.budgetItemId;
+    }
+
+    const batch = writeBatch(db);
+    const newDocRef = doc(collection(db, 'transactions'));
+    batch.set(newDocRef, newTxPayload);
+
+    sourceTransactions.forEach((tx) => {
+      batch.delete(doc(db, 'transactions', tx.id));
+    });
+
+    await batch.commit();
+    return newDocRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'transactions/merge-expenses');
+  }
+};
+
+export const unmergeExpenseTransaction = async (mergedTx: any) => {
+  if (!mergedTx || !Array.isArray(mergedTx.mergedEntries) || mergedTx.mergedEntries.length < 2) {
+    return;
+  }
+  try {
+    const batch = writeBatch(db);
+
+    mergedTx.mergedEntries.forEach((entry: any) => {
+      const restoredRef = doc(collection(db, 'transactions'));
+      const payload: any = {
+        type: 'expense',
+        amount: Number(entry.amount) || 0,
+        category: entry.category || mergedTx.category || 'Khoản chi',
+        description: entry.description || '',
+        date: Timestamp.fromDate(toSafeDate(entry.date)),
+        campaignId: entry.campaignId !== undefined ? entry.campaignId : (mergedTx.campaignId ?? null),
+        campaignName: entry.campaignName !== undefined ? entry.campaignName : (mergedTx.campaignName ?? null),
+        createdBy: auth.currentUser?.uid || mergedTx.createdBy || '',
+      };
+      if (entry.planId) {
+        payload.planId = entry.planId;
+        payload.planTitle = entry.planTitle || '';
+      }
+      if (entry.budgetItemId) {
+        payload.budgetItemId = entry.budgetItemId;
+      }
+      batch.set(restoredRef, payload);
+    });
+
+    batch.delete(doc(db, 'transactions', mergedTx.id));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `transactions/unmerge/${mergedTx.id}`);
+  }
+};
+
+export const deductFromExpenseTransaction = async (params: {
+  sourceTransactionId: string;
+  deductAmount: number;
+  category: string;
+  description: string;
+  date: string;
+  campaign?: { id: string; name: string } | null;
+}) => {
+  const { sourceTransactionId, deductAmount, category, description, date, campaign } = params;
+  const parsedAmount = Number(deductAmount);
+  if (!sourceTransactionId || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+    throw new Error('Số tiền khấu trừ phải lớn hơn 0.');
+  }
+
+  try {
+    const newChildId = await runTransaction(db, async (transaction) => {
+      const sourceRef = doc(db, 'transactions', sourceTransactionId);
+      const sourceSnap = await transaction.get(sourceRef);
+      if (!sourceSnap.exists()) {
+        throw new Error('Không tìm thấy khoản chi gốc để khấu trừ.');
+      }
+
+      const sourceData = sourceSnap.data();
+      if (sourceData.type !== 'expense') {
+        throw new Error('Chỉ có thể khấu trừ từ một khoản chi.');
+      }
+
+      const currentRemaining = Number(sourceData.amount) || 0;
+      if (parsedAmount > currentRemaining) {
+        throw new Error('Số tiền khấu trừ vượt quá số dư còn lại của khoản chi gốc.');
+      }
+
+      const originalAmount =
+        typeof sourceData.originalAmount === 'number' && sourceData.originalAmount > 0
+          ? sourceData.originalAmount
+          : currentRemaining;
+      const nextRemaining = Math.max(0, currentRemaining - parsedAmount);
+      const nextDeductedAmount = (Number(sourceData.deductedAmount) || 0) + parsedAmount;
+      const existingDeductions = Array.isArray(sourceData.deductions) ? sourceData.deductions : [];
+
+      const childRef = doc(collection(db, 'transactions'));
+      const childDate = toSafeDate(date);
+      const cleanCategory = category.trim() || sourceData.category || 'Khoản chi khấu trừ';
+      const cleanDescription = description.trim();
+
+      const deductionEntry = {
+        childTransactionId: childRef.id,
+        amount: parsedAmount,
+        category: cleanCategory,
+        description: cleanDescription,
+        date: childDate.toISOString(),
+        campaignId: campaign ? campaign.id : null,
+        campaignName: campaign ? campaign.name : null,
+      };
+
+      const childPayload: any = {
+        type: 'expense',
+        amount: parsedAmount,
+        category: cleanCategory,
+        description: cleanDescription,
+        date: Timestamp.fromDate(childDate),
+        campaignId: campaign ? campaign.id : null,
+        campaignName: campaign ? campaign.name : null,
+        deductedFromId: sourceTransactionId,
+        deductedFromCategory: sourceData.category || 'Khoản chi gốc',
+        deductedFromOriginalAmount: originalAmount,
+        createdBy: auth.currentUser?.uid || sourceData.createdBy || '',
+      };
+
+      transaction.update(sourceRef, {
+        amount: nextRemaining,
+        originalAmount,
+        deductedAmount: nextDeductedAmount,
+        deductions: [...existingDeductions, deductionEntry],
+      });
+
+      transaction.set(childRef, childPayload);
+      return childRef.id;
+    });
+
+    return newChildId;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('khấu trừ') || error.message.includes('khoản chi'))
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, `transactions/deduct/${sourceTransactionId}`);
+  }
+};
+
+export const revertExpenseDeduction = async (params: {
+  childTransactionId: string;
+  deductedFromId?: string | null;
+  fallbackAmount?: number;
+}) => {
+  const { childTransactionId, deductedFromId, fallbackAmount } = params;
+  if (!childTransactionId) return;
+
+  try {
+    await runTransaction(db, async (transaction) => {
+      const childRef = doc(db, 'transactions', childTransactionId);
+      const childSnap = await transaction.get(childRef);
+      const childData = childSnap.exists() ? childSnap.data() : null;
+
+      const parentId = childData?.deductedFromId || deductedFromId;
+      let parentRef: any = null;
+      let parentSnap: any = null;
+
+      if (parentId) {
+        parentRef = doc(db, 'transactions', parentId);
+        parentSnap = await transaction.get(parentRef);
+      }
+
+      if (parentSnap && parentSnap.exists()) {
+        const parentData = parentSnap.data();
+        const existingDeductions = Array.isArray(parentData.deductions) ? parentData.deductions : [];
+        const matchedEntry = existingDeductions.find(
+          (d: any) => d.childTransactionId === childTransactionId
+        );
+
+        const refundAmount = Number(
+          childData?.amount ?? matchedEntry?.amount ?? fallbackAmount ?? 0
+        );
+        const deductedEntryAmount = Number(matchedEntry?.amount ?? refundAmount);
+        const nextDeductions = existingDeductions.filter(
+          (d: any) => d.childTransactionId !== childTransactionId
+        );
+        const nextAmount = (Number(parentData.amount) || 0) + refundAmount;
+        const nextDeductedAmount = Math.max(
+          0,
+          (Number(parentData.deductedAmount) || 0) - deductedEntryAmount
+        );
+
+        transaction.update(parentRef, {
+          amount: nextAmount,
+          deductedAmount: nextDeductedAmount,
+          deductions: nextDeductions,
+        });
+      }
+
+      if (childSnap.exists()) {
+        transaction.delete(childRef);
+      }
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `transactions/revert-deduct/${childTransactionId}`);
   }
 };
 
