@@ -121,16 +121,24 @@ import { Campaigns } from './components/Campaigns';
 import { MergeExpensesModal } from './components/MergeExpensesModal';
 import { DeductExpenseModal } from './components/DeductExpenseModal';
 import { PlanProgressRing } from './components/PlanProgressRing';
+import {
+  convertSolarToLunar,
+  formatLunarShort,
+  formatLunarFull,
+  formatLunarCalendarCell,
+  parseLocalInputDate,
+} from './lib/lunar';
 
 // --- Types ---
 type Tab = 'dashboard' | 'campaigns' | 'plans' | 'transactions' | 'orders' | 'workers';
 
 // --- Components ---
 
-const CountdownTimer = ({ targetDate }: { targetDate: Date }) => {
+const CountdownTimer = ({ targetDate, isDone }: { targetDate: Date; isDone?: boolean }) => {
   const [timeLeft, setTimeLeft] = useState<string>('');
 
   useEffect(() => {
+    if (isDone) return;
     const updateTimer = () => {
       if (isPast(targetDate)) {
         setTimeLeft('Đã quá hạn');
@@ -142,7 +150,9 @@ const CountdownTimer = ({ targetDate }: { targetDate: Date }) => {
     updateTimer();
     const interval = setInterval(updateTimer, 60000); // Update every minute
     return () => clearInterval(interval);
-  }, [targetDate]);
+  }, [targetDate, isDone]);
+
+  if (isDone) return null;
 
   return (
     <span className={cn(
@@ -608,7 +618,7 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                     )}>
                       {activePlan.status === 'done' ? 'Hoàn thành' : activePlan.status === 'in-progress' ? 'Đang làm' : 'Chờ làm'}
                     </span>
-                    {activePlanEndDate && <CountdownTimer targetDate={activePlanEndDate} />}
+                    {activePlanEndDate && activePlan.status !== 'done' && <CountdownTimer targetDate={activePlanEndDate} />}
                     {extensionCount > 0 && (
                       <span className="text-[11px] font-bold text-amber-700 inline-flex items-center gap-1">
                         <RotateCcw className="w-3 h-3 text-amber-600" />
@@ -736,28 +746,44 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
             <div className="bg-white rounded-2xl md:rounded-3xl border border-slate-100 shadow-sm p-4 md:p-6 space-y-3 md:space-y-4">
               <h3 className="text-xs font-extrabold text-slate-500 uppercase tracking-wider mb-1">Thời gian & Hạn chót</h3>
               <div className="space-y-2 md:space-y-3">
-                <div className="flex items-center justify-between text-xs md:text-sm py-1.5 md:py-2 border-b border-slate-50">
-                  <span className="text-slate-500 flex items-center gap-1.5 font-medium">
+                <div className="flex items-start justify-between text-xs md:text-sm py-1.5 md:py-2 border-b border-slate-50 gap-2">
+                  <span className="text-slate-500 flex items-center gap-1.5 font-medium shrink-0">
                     <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
                     <span>Ngày bắt đầu:</span>
                   </span>
-                  <span className="font-bold text-slate-800 text-right">
-                    {activePlanStartDate ? format(activePlanStartDate, 'HH:mm - dd/MM/yyyy') : 'N/A'}
-                  </span>
+                  <div className="text-right">
+                    <span className="font-bold text-slate-800 block">
+                      {activePlanStartDate ? format(activePlanStartDate, 'HH:mm - dd/MM/yyyy') : 'N/A'}
+                    </span>
+                    {activePlanStartDate && (
+                      <span className="text-[11px] font-semibold text-amber-700 block">
+                        {formatLunarFull(activePlanStartDate)}
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center justify-between text-xs md:text-sm py-1.5 md:py-2 border-b border-slate-50">
-                  <span className="text-slate-500 flex items-center gap-1.5 font-medium">
+                <div className="flex items-start justify-between text-xs md:text-sm py-1.5 md:py-2 border-b border-slate-50 gap-2">
+                  <span className="text-slate-500 flex items-center gap-1.5 font-medium shrink-0">
                     <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0"></span>
                     <span>Hạn hoàn thành:</span>
                   </span>
-                  <span className="font-bold text-rose-700 text-right">
-                    {activePlanEndDate ? format(activePlanEndDate, 'HH:mm - dd/MM/yyyy') : 'N/A'}
-                  </span>
+                  <div className="text-right">
+                    <span className="font-bold text-rose-700 block">
+                      {activePlanEndDate ? format(activePlanEndDate, 'HH:mm - dd/MM/yyyy') : 'N/A'}
+                    </span>
+                    {activePlanEndDate && (
+                      <span className="text-[11px] font-semibold text-amber-700 block">
+                        {formatLunarFull(activePlanEndDate)}
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center justify-between text-xs md:text-sm py-1.5 md:py-2 border-b border-slate-50">
-                  <span className="text-slate-500">Thời gian còn lại:</span>
-                  {activePlanEndDate && <CountdownTimer targetDate={activePlanEndDate} />}
-                </div>
+                {activePlan.status !== 'done' && (
+                  <div className="flex items-center justify-between text-xs md:text-sm py-1.5 md:py-2 border-b border-slate-50">
+                    <span className="text-slate-500">Thời gian còn lại:</span>
+                    {activePlanEndDate && <CountdownTimer targetDate={activePlanEndDate} />}
+                  </div>
+                )}
                 <div className="flex items-center justify-between text-xs md:text-sm py-1.5 md:py-2 border-b border-slate-50">
                   <span className="text-slate-500">Số lần gia hạn:</span>
                   {extensionCount > 0 ? (
@@ -845,11 +871,11 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                         </div>
                         <div className="text-slate-600 text-[11px] flex items-center gap-1.5 flex-wrap">
                           <span className="line-through text-slate-400">
-                            {prevDate ? format(prevDate, 'dd/MM/yyyy HH:mm') : 'Hạn cũ'}
+                            {prevDate ? `${format(prevDate, 'dd/MM/yyyy HH:mm')} (${formatLunarShort(prevDate)})` : 'Hạn cũ'}
                           </span>
                           <span className="text-slate-400 font-bold">&rarr;</span>
                           <span className="font-bold text-amber-800">
-                            {nextDate ? format(nextDate, 'dd/MM/yyyy HH:mm') : 'Hạn mới'}
+                            {nextDate ? `${format(nextDate, 'dd/MM/yyyy HH:mm')} (${formatLunarShort(nextDate)})` : 'Hạn mới'}
                           </span>
                         </div>
                         {ext.reason && (
@@ -941,7 +967,9 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                           }}
                           className="w-full px-4 py-3 rounded-xl border border-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none transition-all bg-emerald-50/20 focus:bg-white text-base sm:text-sm min-h-[44px]"
                         />
-                        <p className="text-[11px] text-slate-400 mt-1">Mốc bắt đầu triển khai mục tiêu</p>
+                        <p className="text-[11px] text-amber-700 font-semibold mt-1">
+                          {formData.startDate ? `Âm lịch: ${formatLunarFull(parseLocalInputDate(formData.startDate))}` : 'Mốc bắt đầu triển khai mục tiêu'}
+                        </p>
                       </div>
 
                       <div>
@@ -959,7 +987,9 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                           }}
                           className="w-full px-4 py-3 rounded-xl border border-slate-200 focus:ring-2 focus:ring-rose-500 outline-none transition-all bg-rose-50/20 focus:bg-white text-base sm:text-sm min-h-[44px]"
                         />
-                        <p className="text-[11px] text-slate-400 mt-1">Hạn chót hoàn thành mục tiêu</p>
+                        <p className="text-[11px] text-amber-700 font-semibold mt-1">
+                          {formData.endDate ? `Âm lịch: ${formatLunarFull(parseLocalInputDate(formData.endDate))}` : 'Hạn chót hoàn thành mục tiêu'}
+                        </p>
                       </div>
                     </div>
 
@@ -1187,9 +1217,24 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                   >
                     <ChevronLeft className="w-5 h-5" />
                   </button>
-                  <h3 className="text-sm sm:text-xl font-black text-slate-900 capitalize text-center px-1 truncate min-w-[120px] sm:min-w-[180px]">
-                    {format(currentMonth, 'MMMM yyyy', { locale: vi })}
-                  </h3>
+                  <div className="text-center px-1 min-w-[130px] sm:min-w-[190px]">
+                    <h3 className="text-sm sm:text-xl font-black text-slate-900 capitalize truncate leading-tight">
+                      {format(currentMonth, 'MMMM yyyy', { locale: vi })}
+                    </h3>
+                    {(() => {
+                      const lStart = convertSolarToLunar(monthStart);
+                      const lEnd = convertSolarToLunar(monthEnd);
+                      if (!lStart || !lEnd) return null;
+                      const sameMonth = lStart.month === lEnd.month && lStart.isLeap === lEnd.isLeap;
+                      return (
+                        <p className="text-[10px] sm:text-xs font-bold text-amber-700 truncate">
+                          {sameMonth
+                            ? `Tháng ${lStart.month}${lStart.isLeap ? ' nhuận' : ''} Âm lịch (${lStart.canChiYear})`
+                            : `Tháng ${lStart.month}${lStart.isLeap ? 'N' : ''} - ${lEnd.month}${lEnd.isLeap ? 'N' : ''} ÂL (${lEnd.canChiYear})`}
+                        </p>
+                      );
+                    })()}
+                  </div>
                   <button 
                     onClick={() => setCurrentMonth(addMonths(currentMonth, 1))}
                     className="min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] flex items-center justify-center p-1.5 hover:bg-slate-100 rounded-xl transition-all text-slate-700 active:scale-95 touch-manipulation"
@@ -1253,13 +1298,14 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                 const startingPlans = getStartingPlansForDate(day);
                 const duePlans = getDuePlansForDate(day);
                 const totalDayEvents = startingPlans.length + duePlans.length;
+                const lunarCell = formatLunarCalendarCell(day);
 
                 return (
                   <div
                     key={day.toISOString()}
                     onClick={() => setSelectedDate(day)}
                     className={cn(
-                      "min-h-[46px] sm:min-h-[85px] md:min-h-[105px] rounded-lg sm:rounded-xl md:rounded-2xl border p-1 sm:p-2 flex flex-col justify-between cursor-pointer transition-all duration-200 group relative select-none",
+                      "min-h-[50px] sm:min-h-[88px] md:min-h-[108px] rounded-lg sm:rounded-xl md:rounded-2xl border p-1 sm:p-2 flex flex-col justify-between cursor-pointer transition-all duration-200 group relative select-none",
                       isSelected 
                         ? "border-indigo-600 bg-indigo-50/70 ring-2 ring-indigo-500/20 shadow-sm z-10" 
                         : isCurrentMonth 
@@ -1267,22 +1313,54 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                           : "bg-slate-50/40 border-slate-100 text-slate-300 opacity-60 hover:opacity-100 hover:bg-slate-50"
                     )}
                   >
-                    {/* Top Row: Date number & Quick Add button */}
-                    <div className="flex items-center justify-center sm:justify-between">
-                      <span
-                        className={cn(
-                          "flex items-center justify-center text-[11px] sm:text-xs md:text-sm font-black rounded-full transition-colors tabular-nums",
-                          isTodayDate 
-                            ? "w-5 h-5 sm:w-6 sm:h-6 md:w-7 md:h-7 bg-indigo-600 text-white shadow-sm" 
-                            : isSelected 
-                              ? "w-5 h-5 sm:w-6 sm:h-6 md:w-7 md:h-7 bg-indigo-200 text-indigo-900" 
-                              : isCurrentMonth 
-                                ? "text-slate-700 group-hover:text-indigo-600" 
-                                : "text-slate-300"
+                    {/* Top Row: Solar Date + Lunar Date & Quick Add button */}
+                    <div className="flex flex-col sm:flex-row items-center sm:justify-between gap-0.5">
+                      <div className="flex items-center gap-1">
+                        <span
+                          className={cn(
+                            "flex items-center justify-center text-[11px] sm:text-xs md:text-sm font-black rounded-full transition-colors tabular-nums",
+                            isTodayDate 
+                              ? "w-5 h-5 sm:w-6 sm:h-6 md:w-7 md:h-7 bg-indigo-600 text-white shadow-sm" 
+                              : isSelected 
+                                ? "w-5 h-5 sm:w-6 sm:h-6 md:w-7 md:h-7 bg-indigo-200 text-indigo-900" 
+                                : isCurrentMonth 
+                                  ? "text-slate-700 group-hover:text-indigo-600" 
+                                  : "text-slate-300"
+                          )}
+                        >
+                          {format(day, 'd')}
+                        </span>
+                        {lunarCell.lunar && (
+                          <span
+                            className={cn(
+                              "hidden sm:inline-block text-[10px] font-bold tabular-nums leading-none",
+                              lunarCell.isSpecial
+                                ? "text-amber-700 bg-amber-50 px-1 py-0.5 rounded border border-amber-200/70"
+                                : isCurrentMonth
+                                  ? "text-slate-400"
+                                  : "text-slate-300"
+                            )}
+                            title={formatLunarFull(day)}
+                          >
+                            {lunarCell.lunar.day}/{lunarCell.lunar.month}{lunarCell.lunar.isLeap ? 'N' : ''}
+                          </span>
                         )}
-                      >
-                        {format(day, 'd')}
-                      </span>
+                      </div>
+
+                      {lunarCell.lunar && (
+                        <span
+                          className={cn(
+                            "sm:hidden text-[8.5px] leading-none font-bold tabular-nums",
+                            lunarCell.isSpecial
+                              ? "text-amber-700"
+                              : isCurrentMonth
+                                ? "text-slate-400"
+                                : "text-slate-300"
+                          )}
+                        >
+                          {lunarCell.label}
+                        </span>
+                      )}
 
                       {/* Quick Add Button on Cell Hover */}
                       <button
@@ -1418,6 +1496,8 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                     )}
                   </div>
                   <p className="text-[11px] sm:text-xs text-slate-500 truncate">
+                    <span className="font-bold text-amber-700">{formatLunarFull(selectedDate)}</span>
+                    <span className="mx-1.5 text-slate-300">·</span>
                     {selectedDayPlans.length > 0 
                       ? `${selectedDayPlans.length} mục tiêu · ${selectedDayPlans.filter(p => p.status === 'done').length} hoàn thành`
                       : 'Chưa có nhiệm vụ nào'}
@@ -1481,7 +1561,7 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                             </div>
 
                             <div className="hidden sm:flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
-                              {planEndDate && <CountdownTimer targetDate={planEndDate} />}
+                              {planEndDate && plan.status !== 'done' && <CountdownTimer targetDate={planEndDate} />}
                               {isOverdue && (
                                 <button 
                                   onClick={() => setPlanToExtend(plan)}
@@ -1522,6 +1602,7 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                               <span className="inline-flex items-center gap-1 tabular-nums">
                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
                                 <span>{format(planStartDate, 'dd/MM HH:mm')}</span>
+                                <span className="text-[10px] font-semibold text-amber-700">({formatLunarShort(planStartDate)})</span>
                               </span>
                             )}
                             {planStartDate && planEndDate && <span className="text-slate-300">→</span>}
@@ -1529,6 +1610,7 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                               <span className="inline-flex items-center gap-1 font-semibold text-rose-700 tabular-nums">
                                 <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0"></span>
                                 <span>{format(planEndDate, 'dd/MM HH:mm')}</span>
+                                <span className="text-[10px] font-semibold text-amber-700">({formatLunarShort(planEndDate)})</span>
                               </span>
                             )}
                             {isStartingToday && (
@@ -1558,7 +1640,7 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                                 <span className="font-bold text-amber-700">Gia hạn lần {plan.extensionCount}</span>
                               </>
                             )}
-                            {planEndDate && (
+                            {planEndDate && plan.status !== 'done' && (
                               <span className="sm:hidden">
                                 <CountdownTimer targetDate={planEndDate} />
                               </span>
@@ -1780,7 +1862,7 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                             )}
                           </div>
                           <div className="hidden sm:flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
-                            {planEndDate && <CountdownTimer targetDate={planEndDate} />}
+                            {planEndDate && plan.status !== 'done' && <CountdownTimer targetDate={planEndDate} />}
                             {isOverdue && (
                               <button 
                                 onClick={() => setPlanToExtend(plan)}
@@ -1822,6 +1904,7 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
                               <span className="sm:hidden">{format(planStartDate, 'dd/MM HH:mm')}</span>
                               <span className="hidden sm:inline">{format(planStartDate, 'HH:mm - dd/MM/yyyy')}</span>
+                              <span className="text-[10px] font-semibold text-amber-700">({formatLunarShort(planStartDate)})</span>
                             </span>
                           )}
                           {planStartDate && planEndDate && <span className="text-slate-300">→</span>}
@@ -1830,6 +1913,7 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                               <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0"></span>
                               <span className="sm:hidden">{format(planEndDate, 'dd/MM HH:mm')}</span>
                               <span className="hidden sm:inline">{format(planEndDate, 'HH:mm - dd/MM/yyyy')}</span>
+                              <span className="text-[10px] font-semibold text-amber-700">({formatLunarShort(planEndDate)})</span>
                             </span>
                           )}
                           {plan.campaignName && (
@@ -1847,7 +1931,7 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                               <span className="font-bold text-amber-700">Gia hạn lần {plan.extensionCount}</span>
                             </>
                           )}
-                          {planEndDate && (
+                          {planEndDate && plan.status !== 'done' && (
                             <span className="sm:hidden">
                               <CountdownTimer targetDate={planEndDate} />
                             </span>
@@ -1982,12 +2066,18 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                   <p className="text-xs text-slate-500 font-medium mt-1 flex items-center gap-2 flex-wrap">
                     <span className="flex items-center gap-1 text-emerald-700 font-semibold">
                       <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                      Bắt đầu: {formData.startDate ? format(new Date(formData.startDate), 'dd/MM/yyyy') : ''}
+                      Bắt đầu: {(() => {
+                        const d = parseLocalInputDate(formData.startDate);
+                        return d ? `${format(d, 'dd/MM/yyyy')} (${formatLunarShort(d)})` : '';
+                      })()}
                     </span>
                     <span className="text-slate-300">&bull;</span>
                     <span className="flex items-center gap-1 text-rose-700 font-semibold">
                       <span className="w-2 h-2 rounded-full bg-rose-500"></span>
-                      Hạn chót: {formData.endDate ? format(new Date(formData.endDate), 'dd/MM/yyyy') : ''}
+                      Hạn chót: {(() => {
+                        const d = parseLocalInputDate(formData.endDate);
+                        return d ? `${format(d, 'dd/MM/yyyy')} (${formatLunarShort(d)})` : '';
+                      })()}
                     </span>
                   </p>
                 </div>
@@ -2054,7 +2144,9 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                         }}
                         className="w-full px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-xl border border-slate-200 text-base sm:text-sm focus:ring-2 focus:ring-emerald-500 outline-none transition-all min-h-[44px] bg-emerald-50/20 focus:bg-white"
                       />
-                      <p className="text-[11px] text-slate-400 mt-1">Mốc bắt đầu triển khai mục tiêu</p>
+                      <p className="text-[11px] text-amber-700 font-semibold mt-1">
+                        {formData.startDate ? `Âm lịch: ${formatLunarFull(parseLocalInputDate(formData.startDate))}` : 'Mốc bắt đầu triển khai mục tiêu'}
+                      </p>
                     </div>
 
                     <div>
@@ -2072,7 +2164,9 @@ const Plans = ({ plans, campaigns = [] }: { plans: any[]; campaigns?: any[] }) =
                         }}
                         className="w-full px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-xl border border-slate-200 text-base sm:text-sm focus:ring-2 focus:ring-rose-500 outline-none transition-all min-h-[44px] bg-rose-50/20 focus:bg-white"
                       />
-                      <p className="text-[11px] text-slate-400 mt-1">Hạn chót hoàn thành mục tiêu</p>
+                      <p className="text-[11px] text-amber-700 font-semibold mt-1">
+                        {formData.endDate ? `Âm lịch: ${formatLunarFull(parseLocalInputDate(formData.endDate))}` : 'Hạn chót hoàn thành mục tiêu'}
+                      </p>
                     </div>
                   </div>
 

@@ -390,7 +390,7 @@ export const DeductExpenseModal: React.FC<DeductExpenseModalProps> = ({
                   required
                   min="1"
                   max={remainingBefore > 0 ? remainingBefore : undefined}
-                  step="1000"
+                  step="1"
                   inputMode="numeric"
                   value={deductAmount || ''}
                   onChange={(e) => {

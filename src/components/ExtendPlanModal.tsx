@@ -14,6 +14,7 @@ import { format, addDays, isPast } from 'date-fns';
 import { vi } from 'date-fns/locale';
 import { extendPlan } from '../services/firestore';
 import { cn } from '../lib/utils';
+import { formatLunarShort, formatLunarFull, parseLocalInputDate } from '../lib/lunar';
 
 interface ExtendPlanModalProps {
   plan: any | null;
@@ -171,25 +172,27 @@ export const ExtendPlanModal: React.FC<ExtendPlanModalProps> = ({
             </div>
 
             {planStartDate && (
-              <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-200/60 text-slate-600">
+              <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-200/60 text-slate-600 gap-2">
                 <span className="text-slate-500 flex items-center gap-1.5 font-medium">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span> Ngày bắt đầu:
                 </span>
-                <span className="font-bold text-slate-700">
+                <span className="font-bold text-slate-700 text-right">
                   {format(planStartDate, 'HH:mm - dd/MM/yyyy')}
+                  <span className="ml-1 text-[11px] font-semibold text-amber-700">({formatLunarShort(planStartDate)})</span>
                 </span>
               </div>
             )}
 
             <div className={cn(
-              "flex items-center justify-between text-xs text-slate-600",
+              "flex items-center justify-between text-xs text-slate-600 gap-2",
               !planStartDate && "pt-1 border-t border-slate-200/60"
             )}>
               <span className="text-slate-500 flex items-center gap-1.5 font-medium">
                 <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0"></span> Hạn chót hiện tại:
               </span>
-              <span className="font-bold text-rose-700">
+              <span className="font-bold text-rose-700 text-right">
                 {format(planDeadline, 'HH:mm - dd/MM/yyyy')}
+                <span className="ml-1 text-[11px] font-semibold text-amber-700">({formatLunarShort(planDeadline)})</span>
               </span>
             </div>
 
@@ -251,10 +254,15 @@ export const ExtendPlanModal: React.FC<ExtendPlanModalProps> = ({
                 className="w-full px-3.5 py-2.5 sm:px-4 rounded-xl border border-slate-200 text-base sm:text-sm font-bold focus:ring-2 focus:ring-indigo-500 outline-none transition-all bg-white min-h-[44px]"
               />
               {newDateStr && (
-                <p className="text-[11px] text-indigo-600 font-semibold mt-1 flex items-center gap-1">
-                  <Calendar className="w-3 h-3" />
-                  Hạn mới sẽ là: {format(new Date(newDateStr), 'EEEE, dd/MM/yyyy - HH:mm', { locale: vi })}
-                </p>
+                <div className="mt-1 space-y-0.5">
+                  <p className="text-[11px] text-indigo-600 font-semibold flex items-center gap-1">
+                    <Calendar className="w-3 h-3" />
+                    Hạn mới sẽ là: {format(new Date(newDateStr), 'EEEE, dd/MM/yyyy - HH:mm', { locale: vi })}
+                  </p>
+                  <p className="text-[11px] text-amber-700 font-semibold pl-4">
+                    Âm lịch: {formatLunarFull(parseLocalInputDate(newDateStr))}
+                  </p>
+                </div>
               )}
             </div>
 

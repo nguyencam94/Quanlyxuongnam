@@ -49,6 +49,7 @@ import {
   revertExpenseDeduction
 } from '../services/firestore';
 import { cn, formatCurrency } from '../lib/utils';
+import { formatLunarShort, formatLunarFull, parseLocalInputDate } from '../lib/lunar';
 import { MergeExpensesModal } from './MergeExpensesModal';
 import { DeductExpenseModal } from './DeductExpenseModal';
 import { PlanProgressRing } from './PlanProgressRing';
@@ -683,17 +684,19 @@ export const Campaigns: React.FC<CampaignsProps> = ({
               <MapPin className="w-4 h-4 text-indigo-600" />
               <span>Khu vực: {selectedCampaign.location || 'Chưa ghi nhà nấm'}</span>
             </span>
-            <span className="flex items-center gap-1.5">
-              <Calendar className="w-4 h-4 text-indigo-600" />
+            <span className="flex items-center gap-1.5 flex-wrap">
+              <Calendar className="w-4 h-4 text-indigo-600 shrink-0" />
               <span>
                 Bắt đầu: <strong className="font-bold">{sDate ? format(sDate, 'dd/MM/yyyy') : 'N/A'}</strong>
+                {sDate && <span className="ml-1 text-[11px] font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200/70">{formatLunarShort(sDate)}</span>}
               </span>
             </span>
             {eDate && (
-              <span className="flex items-center gap-1.5">
-                <Clock className="w-4 h-4 text-indigo-600" />
+              <span className="flex items-center gap-1.5 flex-wrap">
+                <Clock className="w-4 h-4 text-indigo-600 shrink-0" />
                 <span>
                   Dự kiến xong: <strong className="font-bold">{format(eDate, 'dd/MM/yyyy')}</strong>
+                  <span className="ml-1 text-[11px] font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200/70">{formatLunarShort(eDate)}</span>
                 </span>
               </span>
             )}
@@ -869,11 +872,12 @@ export const Campaigns: React.FC<CampaignsProps> = ({
 
                       {/* Dates & Subtasks summary */}
                       <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 flex-wrap gap-1.5">
-                        <div className="flex items-center gap-2 tabular-nums">
+                        <div className="flex items-center gap-x-2 gap-y-1 flex-wrap tabular-nums">
                           {pStart && (
                             <span className="inline-flex items-center gap-1 font-medium text-slate-600">
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
                               <span>{format(pStart, 'dd/MM HH:mm')}</span>
+                              <span className="text-[10px] text-amber-700 font-semibold">({formatLunarShort(pStart)})</span>
                             </span>
                           )}
                           {pStart && pEnd && <span className="text-slate-300">→</span>}
@@ -881,6 +885,7 @@ export const Campaigns: React.FC<CampaignsProps> = ({
                             <span className="inline-flex items-center gap-1 font-semibold text-rose-700">
                               <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0"></span>
                               <span>{format(pEnd, 'dd/MM HH:mm')}</span>
+                              <span className="text-[10px] text-amber-700 font-semibold">({formatLunarShort(pEnd)})</span>
                             </span>
                           )}
                         </div>
@@ -1437,6 +1442,11 @@ export const Campaigns: React.FC<CampaignsProps> = ({
                       onChange={e => setPlanForm({ ...planForm, startDate: e.target.value })}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
+                    {planForm.startDate && (
+                      <p className="text-[11px] font-semibold text-amber-700 mt-1">
+                        Âm lịch: {formatLunarFull(parseLocalInputDate(planForm.startDate))}
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
@@ -1450,6 +1460,11 @@ export const Campaigns: React.FC<CampaignsProps> = ({
                       onChange={e => setPlanForm({ ...planForm, endDate: e.target.value })}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
+                    {planForm.endDate && (
+                      <p className="text-[11px] font-semibold text-amber-700 mt-1">
+                        Âm lịch: {formatLunarFull(parseLocalInputDate(planForm.endDate))}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -2036,12 +2051,20 @@ export const Campaigns: React.FC<CampaignsProps> = ({
                       <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                       <span>{c.location || 'Chưa định vị nhà nấm'}</span>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      <span>
-                        {sDate ? format(sDate, 'dd/MM/yyyy') : 'N/A'} 
-                        {eDate ? ` ➔ ${format(eDate, 'dd/MM/yyyy')}` : ''}
-                      </span>
+                    <div className="flex items-start gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                        <span>
+                          {sDate ? format(sDate, 'dd/MM/yyyy') : 'N/A'}
+                          {sDate && <span className="ml-1 text-[10px] font-semibold text-amber-700">({formatLunarShort(sDate)})</span>}
+                        </span>
+                        {eDate && (
+                          <span>
+                            ➔ {format(eDate, 'dd/MM/yyyy')}
+                            <span className="ml-1 text-[10px] font-semibold text-amber-700">({formatLunarShort(eDate)})</span>
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -2187,6 +2210,11 @@ export const Campaigns: React.FC<CampaignsProps> = ({
                     onChange={e => setCampaignForm({ ...campaignForm, startDate: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
+                  {campaignForm.startDate && (
+                    <p className="text-[11px] font-semibold text-amber-700 mt-1">
+                      Âm lịch: {formatLunarFull(parseLocalInputDate(campaignForm.startDate))}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
@@ -2199,6 +2227,11 @@ export const Campaigns: React.FC<CampaignsProps> = ({
                     onChange={e => setCampaignForm({ ...campaignForm, endDate: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
+                  {campaignForm.endDate && (
+                    <p className="text-[11px] font-semibold text-amber-700 mt-1">
+                      Âm lịch: {formatLunarFull(parseLocalInputDate(campaignForm.endDate))}
+                    </p>
+                  )}
                 </div>
               </div>
 
