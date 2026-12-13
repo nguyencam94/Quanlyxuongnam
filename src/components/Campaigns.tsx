@@ -31,11 +31,12 @@ import {
   Split,
   ChevronDown,
   ChevronUp,
-  Scissors
+  Scissors,
+  Users
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { vi } from 'date-fns/locale';
-import { Campaign, Plan, Transaction } from '../types';
+import { Campaign, LaborLog, Plan, Transaction } from '../types';
 import { 
   addCampaign, 
   updateCampaign, 
@@ -58,6 +59,7 @@ interface CampaignsProps {
   campaigns: Campaign[];
   plans: Plan[];
   transactions: Transaction[];
+  laborLogs?: LaborLog[];
   onNavigateTab?: (tab: any) => void;
 }
 
@@ -86,6 +88,7 @@ export const Campaigns: React.FC<CampaignsProps> = ({
   campaigns = [], 
   plans = [], 
   transactions = [],
+  laborLogs = [],
   onNavigateTab 
 }) => {
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
@@ -1334,70 +1337,142 @@ export const Campaigns: React.FC<CampaignsProps> = ({
         )}
 
         {/* TAB 3: OVERVIEW & TECHNICAL NOTES */}
-        {detailTab === 'overview' && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-xs space-y-4">
-              <h3 className="font-black text-slate-900 text-base flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-emerald-600" />
-                Thông số kỹ thuật đợt nấm
-              </h3>
-              
-              <div className="space-y-3 text-xs md:text-sm">
-                <div className="flex justify-between py-2 border-b border-slate-100">
-                  <span className="text-slate-500">Giống nấm canh tác:</span>
-                  <span className="font-bold text-slate-800">{selectedCampaign.variety || 'N/A'}</span>
-                </div>
-                <div className="flex justify-between py-2 border-b border-slate-100">
-                  <span className="text-slate-500">Khu vực / Nhà nấm:</span>
-                  <span className="font-bold text-slate-800">{selectedCampaign.location || 'N/A'}</span>
-                </div>
-                <div className="flex justify-between py-2 border-b border-slate-100">
-                  <span className="text-slate-500">Tổng số lượng bịch phôi:</span>
-                  <span className="font-bold text-slate-800">{(selectedCampaign.totalBags || 0).toLocaleString()} bịch</span>
-                </div>
-                <div className="flex justify-between py-2 border-b border-slate-100">
-                  <span className="text-slate-500">Sản lượng dự kiến:</span>
-                  <span className="font-bold text-slate-800">{selectedCampaign.expectedYield ? `${selectedCampaign.expectedYield} kg` : 'Chưa nhập'}</span>
-                </div>
-                <div className="flex justify-between py-2 border-b border-slate-100">
-                  <span className="text-slate-500">Sản lượng thực tế thu hoạch:</span>
-                  <span className="font-bold text-emerald-700">{selectedCampaign.actualYield ? `${selectedCampaign.actualYield} kg` : 'Đang thu hoạch'}</span>
-                </div>
-                <div className="flex justify-between py-2 border-b border-slate-100">
-                  <span className="text-slate-500">Chi phí trung bình / bịch phôi:</span>
-                  <span className="font-bold text-rose-700">{costPerBag > 0 ? `${formatCurrency(costPerBag)} / bịch` : 'N/A'}</span>
-                </div>
-                <div className="flex justify-between py-2 border-b border-slate-100">
-                  <span className="text-slate-500">Lãi ròng trung bình / bịch:</span>
-                  <span className="font-bold text-emerald-700">{profitPerBag !== 0 ? `${formatCurrency(profitPerBag)} / bịch` : 'N/A'}</span>
-                </div>
-              </div>
-            </div>
+        {detailTab === 'overview' && (() => {
+          const cLaborLogs = laborLogs.filter(l => l.campaignId === selectedCampaign.id);
+          const hiredDays = cLaborLogs.filter(l => l.workerType === 'hired').reduce((s, l) => s + (Number(l.workdays) || 0), 0);
+          const hiredCost = cLaborLogs.filter(l => l.workerType === 'hired').reduce((s, l) => s + (Number(l.totalCost) || 0), 0);
+          const familyDays = cLaborLogs.filter(l => l.workerType === 'family').reduce((s, l) => s + (Number(l.workdays) || 0), 0);
+          const totalDays = hiredDays + familyDays;
+          const bags = Number(selectedCampaign.totalBags) || 0;
+          const actualYield = Number(selectedCampaign.actualYield) || 0;
+          const daysPer1000Bags = bags > 0 && totalDays > 0 ? ((totalDays / bags) * 1000).toFixed(1) : null;
+          const daysPer100Kg = actualYield > 0 && totalDays > 0 ? ((totalDays / actualYield) * 100).toFixed(1) : null;
 
-            <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-xs space-y-4">
-              <h3 className="font-black text-slate-900 text-base flex items-center gap-2">
-                <FileText className="w-4 h-4 text-indigo-600" />
-                Mô tả quy trình & Nhật ký vụ
-              </h3>
-
-              <div className="space-y-3">
-                <div>
-                  <h4 className="text-xs font-bold text-slate-600 mb-1">Mô tả đợt vào nấm:</h4>
-                  <div className="bg-slate-50 p-3 rounded-xl text-xs text-slate-700 whitespace-pre-wrap leading-relaxed min-h-[70px]">
-                    {selectedCampaign.description || 'Chưa có ghi chú mô tả cho đợt nấm này.'}
+          return (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-xs space-y-4">
+                  <h3 className="font-black text-slate-900 text-base flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-emerald-600" />
+                    Thông số kỹ thuật đợt nấm
+                  </h3>
+                  
+                  <div className="space-y-3 text-xs md:text-sm">
+                    <div className="flex justify-between py-2 border-b border-slate-100">
+                      <span className="text-slate-500">Giống nấm canh tác:</span>
+                      <span className="font-bold text-slate-800">{selectedCampaign.variety || 'N/A'}</span>
+                    </div>
+                    <div className="flex justify-between py-2 border-b border-slate-100">
+                      <span className="text-slate-500">Khu vực / Nhà nấm:</span>
+                      <span className="font-bold text-slate-800">{selectedCampaign.location || 'N/A'}</span>
+                    </div>
+                    <div className="flex justify-between py-2 border-b border-slate-100">
+                      <span className="text-slate-500">Tổng số lượng bịch phôi:</span>
+                      <span className="font-bold text-slate-800">{(selectedCampaign.totalBags || 0).toLocaleString()} bịch</span>
+                    </div>
+                    <div className="flex justify-between py-2 border-b border-slate-100">
+                      <span className="text-slate-500">Sản lượng dự kiến:</span>
+                      <span className="font-bold text-slate-800">{selectedCampaign.expectedYield ? `${selectedCampaign.expectedYield} kg` : 'Chưa nhập'}</span>
+                    </div>
+                    <div className="flex justify-between py-2 border-b border-slate-100">
+                      <span className="text-slate-500">Sản lượng thực tế thu hoạch:</span>
+                      <span className="font-bold text-emerald-700">{selectedCampaign.actualYield ? `${selectedCampaign.actualYield} kg` : 'Đang thu hoạch'}</span>
+                    </div>
+                    <div className="flex justify-between py-2 border-b border-slate-100">
+                      <span className="text-slate-500">Chi phí trung bình / bịch phôi:</span>
+                      <span className="font-bold text-rose-700">{costPerBag > 0 ? `${formatCurrency(costPerBag)} / bịch` : 'N/A'}</span>
+                    </div>
+                    <div className="flex justify-between py-2 border-b border-slate-100">
+                      <span className="text-slate-500">Lãi ròng trung bình / bịch:</span>
+                      <span className="font-bold text-emerald-700">{profitPerBag !== 0 ? `${formatCurrency(profitPerBag)} / bịch` : 'N/A'}</span>
+                    </div>
                   </div>
                 </div>
 
-                <div>
-                  <h4 className="text-xs font-bold text-slate-600 mb-1">Ghi chú kỹ thuật & Lưu ý độ ẩm nhiệt độ:</h4>
-                  <div className="bg-amber-50/60 border border-amber-200/60 p-3 rounded-xl text-xs text-amber-900 whitespace-pre-wrap leading-relaxed min-h-[70px]">
-                    {selectedCampaign.notes || 'Nhiệt độ thích hợp: 25-28°C. Độ ẩm không khí nuôi sợi 70-75%, xả ẩm thu hái 85-90%. Tưới dạng sương mịn vào không gian.'}
+                <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-xs space-y-4">
+                  <h3 className="font-black text-slate-900 text-base flex items-center gap-2">
+                    <FileText className="w-4 h-4 text-indigo-600" />
+                    Mô tả quy trình & Nhật ký vụ
+                  </h3>
+
+                  <div className="space-y-3">
+                    <div>
+                      <h4 className="text-xs font-bold text-slate-600 mb-1">Mô tả đợt vào nấm:</h4>
+                      <div className="bg-slate-50 p-3 rounded-xl text-xs text-slate-700 whitespace-pre-wrap leading-relaxed min-h-[70px]">
+                        {selectedCampaign.description || 'Chưa có ghi chú mô tả cho đợt nấm này.'}
+                      </div>
+                    </div>
+
+                    <div>
+                      <h4 className="text-xs font-bold text-slate-600 mb-1">Ghi chú kỹ thuật & Lưu ý độ ẩm nhiệt độ:</h4>
+                      <div className="bg-amber-50/60 border border-amber-200/60 p-3 rounded-xl text-xs text-amber-900 whitespace-pre-wrap leading-relaxed min-h-[70px]">
+                        {selectedCampaign.notes || 'Nhiệt độ thích hợp: 25-28°C. Độ ẩm không khí nuôi sợi 70-75%, xả ẩm thu hái 85-90%. Tưới dạng sương mịn vào không gian.'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Labor & Norm Summary Card for this Campaign */}
+              <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-xs space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <h3 className="font-black text-slate-900 text-base flex items-center gap-2">
+                    <Users className="w-4 h-4 text-emerald-600" />
+                    Nhân công & Định mức công đợt nấm
+                  </h3>
+                  {onNavigateTab && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigateTab('workers')}
+                      className="text-xs font-bold text-emerald-700 hover:underline self-start sm:self-auto"
+                    >
+                      Mở quản lý nhân công & Chấm công →
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                  <div className="p-3 rounded-xl bg-slate-50">
+                    <span className="text-slate-500 block">Công thuê ngoài</span>
+                    <span className="text-base font-bold text-rose-600 tabular-nums">
+                      {Math.round(hiredDays * 10) / 10} công
+                    </span>
+                    <span className="text-[11px] text-slate-500 block mt-0.5 tabular-nums">
+                      Chi phí: {formatCurrency(hiredCost)}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-emerald-50/60">
+                    <span className="text-slate-500 block">Công gia đình (Nội bộ)</span>
+                    <span className="text-base font-bold text-emerald-700 tabular-nums">
+                      {Math.round(familyDays * 10) / 10} công
+                    </span>
+                    <span className="text-[11px] text-slate-500 block mt-0.5">
+                      Không tính vào chi phí
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50">
+                    <span className="text-slate-500 block">Định mức / 1.000 bịch</span>
+                    <span className="text-base font-bold text-slate-900 tabular-nums">
+                      {daysPer1000Bags !== null ? `${daysPer1000Bags} công` : '—'}
+                    </span>
+                    <span className="text-[11px] text-slate-500 block mt-0.5 tabular-nums">
+                      Tổng {Math.round(totalDays * 10) / 10} công ({cLaborLogs.length} lượt)
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50">
+                    <span className="text-slate-500 block">Định mức / 100 kg nấm</span>
+                    <span className="text-base font-bold text-slate-900 tabular-nums">
+                      {daysPer100Kg !== null ? `${daysPer100Kg} công` : '—'}
+                    </span>
+                    <span className="text-[11px] text-slate-500 block mt-0.5 tabular-nums">
+                      {actualYield > 0 ? `Theo ${actualYield} kg đã thu` : 'Chưa có sản lượng thu'}
+                    </span>
                   </div>
                 </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* MODAL: QUICK PLAN */}
         {showQuickPlanModal && (

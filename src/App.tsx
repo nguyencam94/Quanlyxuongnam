@@ -33,6 +33,7 @@ import {
   subscribeTransactions, 
   subscribeOrders, 
   subscribeWorkers, 
+  subscribeLaborLogs,
   subscribePlans,
   subscribeCampaigns,
   addTransaction,
@@ -41,7 +42,6 @@ import {
   unmergeExpenseTransaction,
   revertExpenseDeduction,
   addOrder,
-  addWorker,
   addPlan,
   updateOrderStatus,
   updatePlan,
@@ -121,6 +121,7 @@ import { Campaigns } from './components/Campaigns';
 import { MergeExpensesModal } from './components/MergeExpensesModal';
 import { DeductExpenseModal } from './components/DeductExpenseModal';
 import { PlanProgressRing } from './components/PlanProgressRing';
+import { LaborManager } from './components/LaborManager';
 import {
   convertSolarToLunar,
   formatLunarShort,
@@ -2328,7 +2329,7 @@ const Sidebar = ({ activeTab, setActiveTab, user }: { activeTab: Tab, setActiveT
     { id: 'transactions', label: 'Thu chi', icon: Receipt },
     { id: 'dashboard', label: 'Tổng quan', icon: LayoutDashboard },
     { id: 'orders', label: 'Đơn hàng', icon: ShoppingCart },
-    { id: 'workers', label: 'Nhân sự', icon: Users },
+    { id: 'workers', label: 'Nhân công', icon: Users },
   ];
 
   return (
@@ -4680,140 +4681,6 @@ const Orders = ({ orders }: { orders: any[] }) => {
   );
 };
 
-const Workers = ({ workers }: { workers: any[] }) => {
-  const [showModal, setShowModal] = useState(false);
-  const [formData, setFormData] = useState({ name: '', role: '', phone: '', salary: 0, status: 'active' });
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await addWorker(formData);
-    setShowModal(false);
-    setFormData({ name: '', role: '', phone: '', salary: 0, status: 'active' });
-  };
-
-  return (
-    <div className="space-y-4 md:space-y-6">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h2 className="text-xl md:text-2xl font-bold text-slate-900">Quản lý Nhân sự</h2>
-          <p className="text-slate-500 text-xs md:text-sm">Danh sách và vai trò nhân viên</p>
-        </div>
-        <button 
-          onClick={() => setShowModal(true)}
-          className="flex items-center gap-1 px-3 py-2 md:px-5 md:py-3 bg-indigo-600 text-white rounded-xl text-xs md:text-base font-semibold hover:bg-indigo-700 transition-all shadow-lg shadow-indigo-200 shrink-0"
-        >
-          <Plus className="w-4 h-4 md:w-5 md:h-5" />
-          <span>Thêm nhân viên</span>
-        </button>
-      </div>
-
-      <div className="grid grid-cols-2 md:grid-cols-2 lg:grid-cols-4 gap-3 md:gap-6">
-        {workers.map((worker) => (
-          <div key={worker.id} className="bg-white p-4 md:p-6 rounded-xl md:rounded-2xl border border-slate-100 shadow-sm flex flex-col justify-between">
-            <div className="text-center">
-              <div className="flex justify-center mb-3">
-                <div className="w-12 h-12 md:w-16 md:h-16 bg-indigo-50 rounded-full flex items-center justify-center text-indigo-600 text-lg md:text-xl font-bold">
-                  {worker.name.charAt(0)}
-                </div>
-              </div>
-              <h3 className="text-sm md:text-lg font-bold text-slate-900 line-clamp-1">{worker.name}</h3>
-              <p className="text-xs md:text-sm text-indigo-600 font-medium line-clamp-1 mt-0.5">{worker.role}</p>
-              <div className="mt-3 space-y-1 text-slate-500 text-[10px] md:text-xs">
-                <p className="truncate">SĐT: {worker.phone || "N/A"}</p>
-                <p className="truncate">Lương: {formatCurrency(worker.salary)}</p>
-              </div>
-            </div>
-            <div className="mt-4 text-center">
-              <span className={cn(
-                "px-2.5 py-0.5 rounded-full text-[9px] md:text-[10px] font-bold uppercase tracking-wider",
-                worker.status === 'active' ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-500"
-              )}>
-                {worker.status === 'active' ? 'Đang làm' : 'Nghỉ việc'}
-              </span>
-            </div>
-          </div>
-        ))}
-        {workers.length === 0 && <div className="col-span-full py-12 md:py-20 text-center text-slate-400 text-xs md:text-sm">Chưa có nhân viên nào</div>}
-      </div>
-
-      <AnimatePresence>
-        {showModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-sm">
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-2xl sm:rounded-3xl p-5 sm:p-8 w-full max-w-md shadow-2xl max-h-[90vh] overflow-y-auto"
-            >
-              <div className="flex items-center justify-between mb-5">
-                <h3 className="text-xl font-bold text-slate-900">Thêm nhân viên mới</h3>
-                <button 
-                  onClick={() => setShowModal(false)} 
-                  className="p-2 hover:bg-slate-100 rounded-full transition-colors min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-400 hover:text-slate-600"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-500 uppercase mb-2">Họ và tên</label>
-                  <input 
-                    type="text" 
-                    required
-                    value={formData.name}
-                    onChange={(e) => setFormData({...formData, name: e.target.value})}
-                    placeholder="VD: Nguyễn Văn B"
-                    className="w-full px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-xl border border-slate-200 text-base sm:text-sm focus:ring-2 focus:ring-indigo-500 outline-none transition-all min-h-[44px]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-500 uppercase mb-2">Vị trí / Vai trò</label>
-                  <input 
-                    type="text" 
-                    required
-                    value={formData.role}
-                    onChange={(e) => setFormData({...formData, role: e.target.value})}
-                    placeholder="VD: Kỹ thuật đóng bịch, Thu hoạch..."
-                    className="w-full px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-xl border border-slate-200 text-base sm:text-sm focus:ring-2 focus:ring-indigo-500 outline-none transition-all min-h-[44px]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-500 uppercase mb-2">Số điện thoại</label>
-                  <input 
-                    type="tel" 
-                    value={formData.phone}
-                    onChange={(e) => setFormData({...formData, phone: e.target.value})}
-                    placeholder="VD: 0912345678"
-                    className="w-full px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-xl border border-slate-200 text-base sm:text-sm focus:ring-2 focus:ring-indigo-500 outline-none transition-all min-h-[44px]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-500 uppercase mb-2">Mức lương (VNĐ)</label>
-                  <input 
-                    type="number" 
-                    inputMode="numeric"
-                    value={formData.salary}
-                    onChange={(e) => setFormData({...formData, salary: Number(e.target.value)})}
-                    placeholder="0"
-                    className="w-full px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-xl border border-slate-200 text-base sm:text-sm focus:ring-2 focus:ring-indigo-500 outline-none transition-all min-h-[44px]"
-                  />
-                </div>
-                <button 
-                  type="submit" 
-                  className="w-full py-3.5 bg-indigo-600 text-white rounded-xl font-bold hover:bg-indigo-700 transition-all mt-4 shadow-lg shadow-indigo-100 min-h-[48px] active:scale-95 touch-manipulation"
-                >
-                  Thêm nhân viên
-                </button>
-              </form>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
-};
-
-
 export default function App() {
   const [activeTab, setActiveTab] = useState<Tab>('plans');
   const [user, setUser] = useState<User | null>(null);
@@ -4823,6 +4690,7 @@ export default function App() {
   const [transactions, setTransactions] = useState<any[]>([]);
   const [orders, setOrders] = useState<any[]>([]);
   const [workers, setWorkers] = useState<any[]>([]);
+  const [laborLogs, setLaborLogs] = useState<any[]>([]);
   const [plans, setPlans] = useState<any[]>([]);
   const [campaigns, setCampaigns] = useState<any[]>([]);
 
@@ -4841,6 +4709,7 @@ export default function App() {
     const unsubT = subscribeTransactions(setTransactions);
     const unsubO = subscribeOrders(setOrders);
     const unsubW = subscribeWorkers(setWorkers);
+    const unsubL = subscribeLaborLogs(setLaborLogs);
     const unsubP = subscribePlans(setPlans);
     const unsubC = subscribeCampaigns(setCampaigns);
 
@@ -4848,6 +4717,7 @@ export default function App() {
       unsubT();
       unsubO();
       unsubW();
+      unsubL();
       unsubP();
       unsubC();
     };
@@ -4933,11 +4803,19 @@ export default function App() {
               transition={{ duration: 0.2 }}
             >
               {activeTab === 'dashboard' && <Dashboard transactions={transactions} orders={orders} workers={workers} plans={plans} campaigns={campaigns} onNavigate={setActiveTab} />}
-              {activeTab === 'campaigns' && <Campaigns campaigns={campaigns} plans={plans} transactions={transactions} onNavigateTab={setActiveTab} />}
+              {activeTab === 'campaigns' && <Campaigns campaigns={campaigns} plans={plans} transactions={transactions} laborLogs={laborLogs} onNavigateTab={setActiveTab} />}
               {activeTab === 'plans' && <Plans plans={plans} campaigns={campaigns} />}
               {activeTab === 'transactions' && <Transactions transactions={transactions} plans={plans} campaigns={campaigns} />}
               {activeTab === 'orders' && <Orders orders={orders} />}
-              {activeTab === 'workers' && <Workers workers={workers} />}
+              {activeTab === 'workers' && (
+                <LaborManager
+                  workers={workers}
+                  laborLogs={laborLogs}
+                  campaigns={campaigns}
+                  transactions={transactions}
+                  onNavigateTab={setActiveTab}
+                />
+              )}
             </motion.div>
           </AnimatePresence>
         </div>
@@ -4951,7 +4829,7 @@ export default function App() {
           { id: 'transactions', label: 'Thu chi', icon: Receipt },
           { id: 'dashboard', label: 'Tổng quan', icon: LayoutDashboard },
           { id: 'orders', label: 'Đơn hàng', icon: ShoppingCart },
-          { id: 'workers', label: 'Nhân sự', icon: Users },
+          { id: 'workers', label: 'Nhân công', icon: Users },
         ].map((item) => {
           const isActive = activeTab === item.id;
           return (

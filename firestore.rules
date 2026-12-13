@@ -54,7 +54,34 @@ service cloud.firestore {
     function isValidWorker(data) {
       return data.name is string && data.name.size() > 0 && data.name.size() < 100 &&
              data.role is string &&
-             data.status in ['active', 'inactive'];
+             data.status in ['active', 'inactive'] &&
+             (!('workerType' in data) || data.workerType in ['hired', 'family']) &&
+             (!('salary' in data) || data.salary == null || (data.salary is number && data.salary >= 0)) &&
+             (!('dailyRate' in data) || data.dailyRate == null || (data.dailyRate is number && data.dailyRate >= 0)) &&
+             (!('phone' in data) || data.phone == null || data.phone is string) &&
+             (!('notes' in data) || data.notes == null || data.notes is string) &&
+             (!('createdBy' in data) || data.createdBy is string);
+    }
+
+    function isValidLaborLog(data) {
+      return data.workerName is string && data.workerName.size() > 0 && data.workerName.size() <= 100 &&
+             data.workerType in ['hired', 'family'] &&
+             data.date is timestamp &&
+             data.taskName is string && data.taskName.size() > 0 && data.taskName.size() <= 200 &&
+             data.workdays is number && data.workdays > 0 && data.workdays <= 31 &&
+             data.totalCost is number && data.totalCost >= 0 &&
+             (!('workerId' in data) || data.workerId == null || data.workerId is string) &&
+             (!('hours' in data) || data.hours == null || (data.hours is number && data.hours >= 0 && data.hours <= 744)) &&
+             (!('dailyRate' in data) || data.dailyRate == null || (data.dailyRate is number && data.dailyRate >= 0)) &&
+             (!('quantityDone' in data) || data.quantityDone == null || (data.quantityDone is number && data.quantityDone >= 0)) &&
+             (!('quantityUnit' in data) || data.quantityUnit == null || data.quantityUnit is string) &&
+             (!('campaignId' in data) || data.campaignId == null || data.campaignId is string) &&
+             (!('campaignName' in data) || data.campaignName == null || data.campaignName is string) &&
+             (!('recordExpense' in data) || data.recordExpense is bool) &&
+             (!('linkedTransactionId' in data) || data.linkedTransactionId == null || data.linkedTransactionId is string) &&
+             (!('notes' in data) || data.notes == null || data.notes is string) &&
+             (!('createdBy' in data) || data.createdBy is string) &&
+             (!('createdAt' in data) || data.createdAt is timestamp);
     }
 
     function isValidPlan(data) {
@@ -94,7 +121,16 @@ service cloud.firestore {
 
     match /workers/{workerId} {
       allow read: if isAuthenticated();
-      allow write: if isAuthenticated() && isValidWorker(request.resource.data);
+      allow create: if isAuthenticated() && isValidWorker(request.resource.data);
+      allow update: if isAuthenticated() && isValidWorker(request.resource.data);
+      allow delete: if isAuthenticated();
+    }
+
+    match /laborLogs/{logId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidLaborLog(request.resource.data);
+      allow update: if isAuthenticated() && isValidLaborLog(request.resource.data);
+      allow delete: if isAuthenticated();
     }
 
     match /plans/{planId} {

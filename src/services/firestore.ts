@@ -496,9 +496,155 @@ export const subscribeWorkers = (callback: (data: any[]) => void) => {
 
 export const addWorker = async (data: any) => {
   try {
-    return await addDoc(collection(db, 'workers'), data);
+    const payload = {
+      name: String(data.name || '').trim(),
+      role: String(data.role || '').trim(),
+      workerType: data.workerType === 'family' ? 'family' : 'hired',
+      phone: String(data.phone || '').trim(),
+      salary: Number(data.salary) || 0,
+      dailyRate: Number(data.dailyRate) || 0,
+      notes: String(data.notes || '').trim(),
+      status: data.status === 'inactive' ? 'inactive' : 'active',
+      createdBy: auth.currentUser?.uid || ''
+    };
+    return await addDoc(collection(db, 'workers'), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, 'workers');
+  }
+};
+
+export const updateWorker = async (workerId: string, data: any) => {
+  try {
+    const workerRef = doc(db, 'workers', workerId);
+    const payload: any = {
+      name: String(data.name || '').trim(),
+      role: String(data.role || '').trim(),
+      workerType: data.workerType === 'family' ? 'family' : 'hired',
+      phone: String(data.phone || '').trim(),
+      salary: Number(data.salary) || 0,
+      dailyRate: Number(data.dailyRate) || 0,
+      notes: String(data.notes || '').trim(),
+      status: data.status === 'inactive' ? 'inactive' : 'active',
+    };
+    await updateDoc(workerRef, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `workers/${workerId}`);
+  }
+};
+
+export const deleteWorker = async (workerId: string) => {
+  try {
+    await deleteDoc(doc(db, 'workers', workerId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `workers/${workerId}`);
+  }
+};
+
+// Labor Logs (Chấm công thuê ngoài & công gia đình)
+export const subscribeLaborLogs = (callback: (data: any[]) => void) => {
+  const q = query(collection(db, 'laborLogs'), orderBy('date', 'desc'));
+  return onSnapshot(q, (snapshot) => {
+    callback(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+  }, (error) => handleFirestoreError(error, OperationType.LIST, 'laborLogs'));
+};
+
+export const addLaborLog = async (data: {
+  workerId?: string | null;
+  workerName: string;
+  workerType: 'hired' | 'family';
+  date: string | Date;
+  workdays: number;
+  hours?: number | null;
+  dailyRate?: number;
+  totalCost?: number;
+  taskName: string;
+  quantityDone?: number | null;
+  quantityUnit?: string | null;
+  campaignId?: string | null;
+  campaignName?: string | null;
+  recordExpense?: boolean;
+  notes?: string | null;
+}) => {
+  try {
+    const isHired = data.workerType === 'hired';
+    const workdays = Math.max(0.1, Number(data.workdays) || 1);
+    const dailyRate = isHired ? Math.max(0, Number(data.dailyRate) || 0) : 0;
+    const computedCost = isHired
+      ? Math.max(0, Math.round(data.totalCost !== undefined ? Number(data.totalCost) : workdays * dailyRate))
+      : 0;
+    const shouldRecordExpense = isHired && Boolean(data.recordExpense) && computedCost > 0;
+    const logDate = toSafeDate(data.date);
+    const uid = auth.currentUser?.uid || '';
+
+    const batch = writeBatch(db);
+    const logRef = doc(collection(db, 'laborLogs'));
+    let linkedTransactionId: string | null = null;
+
+    if (shouldRecordExpense) {
+      const txRef = doc(collection(db, 'transactions'));
+      linkedTransactionId = txRef.id;
+      const qtyPart = data.quantityDone && Number(data.quantityDone) > 0
+        ? ` · ${Number(data.quantityDone).toLocaleString()} ${data.quantityUnit || 'bịch'}`
+        : '';
+      const txDesc = `Công thuê ngoài: ${data.workerName.trim()} (${workdays} công · ${data.taskName.trim()}${qtyPart})`;
+
+      batch.set(txRef, {
+        type: 'expense',
+        amount: computedCost,
+        category: 'Nhân công',
+        description: txDesc,
+        date: Timestamp.fromDate(logDate),
+        campaignId: data.campaignId || null,
+        campaignName: data.campaignName || null,
+        createdBy: uid
+      });
+    }
+
+    const logPayload: any = {
+      workerId: data.workerId || null,
+      workerName: String(data.workerName || '').trim(),
+      workerType: isHired ? 'hired' : 'family',
+      date: Timestamp.fromDate(logDate),
+      workdays,
+      hours: data.hours !== undefined && data.hours !== null && Number(data.hours) > 0 ? Number(data.hours) : null,
+      dailyRate,
+      totalCost: computedCost,
+      taskName: String(data.taskName || '').trim(),
+      quantityDone: data.quantityDone !== undefined && data.quantityDone !== null && Number(data.quantityDone) > 0 ? Number(data.quantityDone) : null,
+      quantityUnit: data.quantityUnit ? String(data.quantityUnit).trim() : null,
+      campaignId: data.campaignId || null,
+      campaignName: data.campaignName || null,
+      recordExpense: shouldRecordExpense,
+      linkedTransactionId,
+      notes: data.notes ? String(data.notes).trim() : null,
+      createdBy: uid,
+      createdAt: Timestamp.now()
+    };
+
+    batch.set(logRef, logPayload);
+    await batch.commit();
+    return logRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, 'laborLogs');
+  }
+};
+
+export const deleteLaborLog = async (params: {
+  logId: string;
+  linkedTransactionId?: string | null;
+  alsoDeleteTransaction?: boolean;
+}) => {
+  const { logId, linkedTransactionId, alsoDeleteTransaction } = params;
+  if (!logId) return;
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'laborLogs', logId));
+    if (alsoDeleteTransaction && linkedTransactionId) {
+      batch.delete(doc(db, 'transactions', linkedTransactionId));
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `laborLogs/${logId}`);
   }
 };
 

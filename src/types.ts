@@ -122,11 +122,40 @@ export interface Order {
   createdBy?: string;
 }
 
+export type WorkerType = 'hired' | 'family';
+
 export interface Worker {
   id: string;
   name: string;
   role: string;
+  workerType?: WorkerType;
   phone?: string;
   salary: number;
+  dailyRate?: number;
+  notes?: string;
   status: 'active' | 'inactive';
+  createdBy?: string;
 }
+
+export interface LaborLog {
+  id: string;
+  workerId?: string | null;
+  workerName: string;
+  workerType: WorkerType;
+  date: any;
+  workdays: number;
+  hours?: number | null;
+  dailyRate?: number;
+  totalCost: number;
+  taskName: string;
+  quantityDone?: number | null;
+  quantityUnit?: string | null;
+  campaignId?: string | null;
+  campaignName?: string | null;
+  recordExpense?: boolean;
+  linkedTransactionId?: string | null;
+  notes?: string | null;
+  createdBy?: string;
+  createdAt?: any;
+}
+

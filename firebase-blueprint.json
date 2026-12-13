@@ -74,16 +74,46 @@
     },
     "Worker": {
       "title": "Worker",
-      "description": "Thông tin nhân công",
+      "description": "Thông tin nhân công (thuê ngoài hoặc gia đình)",
       "type": "object",
       "properties": {
         "name": { "type": "string" },
         "role": { "type": "string" },
+        "workerType": { "type": "string", "enum": ["hired", "family"] },
         "phone": { "type": "string" },
         "salary": { "type": "number" },
-        "status": { "type": "string", "enum": ["active", "inactive"] }
+        "dailyRate": { "type": "number" },
+        "notes": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdBy": { "type": "string" }
       },
       "required": ["name", "role", "status"]
+    },
+    "LaborLog": {
+      "title": "LaborLog",
+      "description": "Nhật ký chấm công thuê ngoài và công gia đình",
+      "type": "object",
+      "properties": {
+        "workerId": { "type": "string" },
+        "workerName": { "type": "string" },
+        "workerType": { "type": "string", "enum": ["hired", "family"] },
+        "date": { "type": "string", "format": "date-time" },
+        "workdays": { "type": "number" },
+        "hours": { "type": "number" },
+        "dailyRate": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "taskName": { "type": "string" },
+        "quantityDone": { "type": "number" },
+        "quantityUnit": { "type": "string" },
+        "campaignId": { "type": "string" },
+        "campaignName": { "type": "string" },
+        "recordExpense": { "type": "boolean" },
+        "linkedTransactionId": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workerName", "workerType", "date", "workdays", "totalCost", "taskName"]
     },
     "Plan": {
       "title": "Plan",
@@ -197,6 +227,10 @@
     "/workers/{workerId}": {
       "schema": "Worker",
       "description": "Bộ sưu tập nhân sự"
+    },
+    "/laborLogs/{logId}": {
+      "schema": "LaborLog",
+      "description": "Bộ sưu tập nhật ký chấm công thuê ngoài và công gia đình"
     },
     "/plans/{planId}": {
       "schema": "Plan",
