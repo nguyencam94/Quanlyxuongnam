@@ -41,6 +41,10 @@ import {
   deleteTransaction,
   unmergeExpenseTransaction,
   revertExpenseDeduction,
+  addLaborLog,
+  linkExistingTransactionToLabor,
+  unlinkTransactionFromLabor,
+  deleteTransactionWithLabor,
   addOrder,
   addPlan,
   updateOrderStatus,
@@ -110,7 +114,10 @@ import {
   Sprout,
   GitMerge,
   Split,
-  Scissors
+  Scissors,
+  UserCheck,
+  Link2,
+  Unlink
 } from 'lucide-react';
 import { CampaignBudgetManager } from './components/CampaignBudgetManager';
 import { ExtendPlanModal } from './components/ExtendPlanModal';
@@ -122,6 +129,7 @@ import { MergeExpensesModal } from './components/MergeExpensesModal';
 import { DeductExpenseModal } from './components/DeductExpenseModal';
 import { PlanProgressRing } from './components/PlanProgressRing';
 import { LaborManager } from './components/LaborManager';
+import { LinkTransactionToLaborModal } from './components/LinkTransactionToLaborModal';
 import {
   convertSolarToLunar,
   formatLunarShort,
@@ -2544,13 +2552,33 @@ const DEFAULT_CATEGORIES: Record<'income' | 'expense', string[]> = {
   ]
 };
 
-const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactions: any[]; plans?: any[]; campaigns?: any[] }) => {
+const Transactions = ({
+  transactions,
+  plans = [],
+  campaigns = [],
+  workers = [],
+  laborLogs = [],
+  onNavigateTab
+}: {
+  transactions: any[];
+  plans?: any[];
+  campaigns?: any[];
+  workers?: any[];
+  laborLogs?: any[];
+  onNavigateTab?: (tab: Tab) => void;
+}) => {
   const [subTab, setSubTab] = useState<'overview' | 'actual' | 'budget'>('overview');
   const [showModal, setShowModal] = useState(false);
   const [editingTransaction, setEditingTransaction] = useState<any | null>(null);
   const [deletingTransaction, setDeletingTransaction] = useState<any | null>(null);
+  const [alsoDeleteLinkedLaborLog, setAlsoDeleteLinkedLaborLog] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  // State cho tính năng trỏ khoản chi tới Nhân công
+  const [showLinkLaborModal, setShowLinkLaborModal] = useState(false);
+  const [linkLaborTx, setLinkLaborTx] = useState<any | null>(null);
+  const [unlinkingTxId, setUnlinkingTxId] = useState<string | null>(null);
 
   // State cho tính năng gộp nhiều khoản chi & xem/tách khoản đã gộp
   const [showMergeModal, setShowMergeModal] = useState(false);
@@ -2566,6 +2594,42 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
   const [expandedDeductionTxIds, setExpandedDeductionTxIds] = useState<Record<string, boolean>>({});
   const [confirmRevertChildId, setConfirmRevertChildId] = useState<string | null>(null);
   const [revertingChildId, setRevertingChildId] = useState<string | null>(null);
+
+  const hiredWorkers = useMemo(
+    () => workers.filter((w: any) => w.workerType !== 'family'),
+    [workers]
+  );
+
+  const getLinkedLaborInfo = (tx: any) => {
+    if (!tx) return null;
+    const matchedLog = laborLogs.find(
+      (l: any) => (tx.linkedLaborLogId && l.id === tx.linkedLaborLogId) || l.linkedTransactionId === tx.id
+    );
+    if (matchedLog) {
+      return {
+        logId: matchedLog.id as string,
+        workerId: matchedLog.workerId || tx.workerId || null,
+        workerName: matchedLog.workerName || tx.workerName || 'Nhân công',
+        workdays: Number(matchedLog.workdays || tx.laborWorkdays || 1),
+        taskName: matchedLog.taskName || tx.laborTaskName || '',
+      };
+    }
+    if (tx.linkedLaborLogId || tx.workerName) {
+      return {
+        logId: (tx.linkedLaborLogId as string) || null,
+        workerId: tx.workerId || null,
+        workerName: tx.workerName || 'Nhân công',
+        workdays: Number(tx.laborWorkdays || 1),
+        taskName: tx.laborTaskName || '',
+      };
+    }
+    return null;
+  };
+
+  const isLaborExpenseCategory = (cat?: string) => {
+    const c = (cat || '').toLowerCase();
+    return c.includes('nhân công') || c.includes('lương') || c.includes('thuê công') || c.includes('trả công');
+  };
 
   // Lưu trữ các hạng mục người dùng đã từng điền hoặc dùng vào LocalStorage
   const [customCategories, setCustomCategories] = useState<Record<'income' | 'expense', string[]>>(() => {
@@ -2600,7 +2664,12 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
     description: '', 
     date: format(new Date(), 'yyyy-MM-dd'),
     planId: '',
-    campaignId: ''
+    campaignId: '',
+    linkToLabor: false,
+    workerId: '',
+    customWorkerName: '',
+    laborWorkdays: '1',
+    laborTaskName: ''
   });
 
   // Hàm tự động lưu và đưa hạng mục vừa dùng lên đầu danh sách gợi ý
@@ -2806,14 +2875,15 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
         }
       }
 
-      // 5. Tìm kiếm theo từ khóa (Mô tả, Hạng mục, Kế hoạch, Chiến dịch)
+      // 5. Tìm kiếm theo từ khóa (Mô tả, Hạng mục, Kế hoạch, Chiến dịch, Nhân công)
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
         const matchCategory = t.category?.toLowerCase().includes(q);
         const matchDesc = t.description?.toLowerCase().includes(q);
         const matchPlan = t.planTitle?.toLowerCase().includes(q);
         const matchCampaign = t.campaignName?.toLowerCase().includes(q);
-        if (!matchCategory && !matchDesc && !matchPlan && !matchCampaign) {
+        const matchWorker = t.workerName?.toLowerCase().includes(q) || t.laborTaskName?.toLowerCase().includes(q);
+        if (!matchCategory && !matchDesc && !matchPlan && !matchCampaign && !matchWorker) {
           return false;
         }
       }
@@ -2871,7 +2941,12 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
       description: '', 
       date: format(new Date(), 'yyyy-MM-dd'),
       planId: '',
-      campaignId: ''
+      campaignId: '',
+      linkToLabor: false,
+      workerId: hiredWorkers[0]?.id || '__custom__',
+      customWorkerName: '',
+      laborWorkdays: '1',
+      laborTaskName: ''
     });
     setShowModal(true);
   };
@@ -2894,9 +2969,36 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
       description: t.description || '', 
       date: dateStr,
       planId: t.planId || '',
-      campaignId: t.campaignId || ''
+      campaignId: t.campaignId || '',
+      linkToLabor: false,
+      workerId: hiredWorkers[0]?.id || '__custom__',
+      customWorkerName: '',
+      laborWorkdays: '1',
+      laborTaskName: ''
     });
     setShowModal(true);
+  };
+
+  const handleOpenLinkLaborModal = (tx: any) => {
+    setLinkLaborTx(tx);
+    setShowLinkLaborModal(true);
+  };
+
+  const handleUnlinkLabor = async (tx: any, deleteLogEntry = false) => {
+    const linkedInfo = getLinkedLaborInfo(tx);
+    if (!tx || unlinkingTxId) return;
+    setUnlinkingTxId(tx.id);
+    try {
+      await unlinkTransactionFromLabor({
+        transactionId: tx.id,
+        laborLogId: linkedInfo?.logId || null,
+        deleteLaborLogEntry: deleteLogEntry,
+      });
+    } catch (err) {
+      console.error('Lỗi khi gỡ liên kết nhân công:', err);
+    } finally {
+      setUnlinkingTxId(null);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -2930,14 +3032,67 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
         dataToSave.campaignName = null;
       }
 
+      const selectedWorker = formData.workerId !== '__custom__'
+        ? hiredWorkers.find((w: any) => w.id === formData.workerId)
+        : null;
+      const resolvedWorkerName = (
+        formData.workerId === '__custom__' ? formData.customWorkerName : selectedWorker?.name || ''
+      ).trim();
+      const parsedWorkdays = Math.max(0.1, Number(formData.laborWorkdays) || 1);
+      const resolvedTaskName = formData.laborTaskName.trim() || formData.category.trim() || 'Công thuê ngoài';
+
       if (editingTransaction) {
+        const existingLaborInfo = getLinkedLaborInfo(editingTransaction);
         if (editingTransaction.budgetItemId) {
           dataToSave.budgetItemId = editingTransaction.budgetItemId;
         }
         if (editingTransaction.createdBy) {
           dataToSave.createdBy = editingTransaction.createdBy;
         }
+        if (existingLaborInfo?.logId) {
+          dataToSave.linkedLaborLogId = existingLaborInfo.logId;
+        }
         await updateTransaction(editingTransaction.id, dataToSave);
+
+        if (
+          !existingLaborInfo &&
+          formData.type === 'expense' &&
+          formData.linkToLabor &&
+          Number(formData.amount) > 0 &&
+          resolvedWorkerName
+        ) {
+          await linkExistingTransactionToLabor({
+            transactionId: editingTransaction.id,
+            workerId: selectedWorker?.id || null,
+            workerName: resolvedWorkerName,
+            workdays: parsedWorkdays,
+            taskName: resolvedTaskName,
+            createNewWorker: formData.workerId === '__custom__'
+          });
+        }
+      } else if (
+        formData.type === 'expense' &&
+        formData.linkToLabor &&
+        Number(formData.amount) > 0 &&
+        resolvedWorkerName
+      ) {
+        await addLaborLog({
+          workerId: selectedWorker?.id || null,
+          workerName: resolvedWorkerName,
+          workerType: 'hired',
+          date: formData.date,
+          workdays: parsedWorkdays,
+          dailyRate: Math.round(Number(formData.amount) / parsedWorkdays),
+          totalCost: Math.round(Number(formData.amount)),
+          taskName: resolvedTaskName,
+          campaignId: linkedCampaign?.id || null,
+          campaignName: linkedCampaign?.name || null,
+          planId: linkedPlan?.id || null,
+          planTitle: linkedPlan?.title || null,
+          recordExpense: true,
+          txCategory: formData.category.trim() || 'Nhân công',
+          txDescription: formData.description.trim() || null,
+        });
       } else {
         await addTransaction(dataToSave);
       }
@@ -2956,7 +3111,12 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
         description: '', 
         date: format(new Date(), 'yyyy-MM-dd'),
         planId: '',
-        campaignId: '' 
+        campaignId: '',
+        linkToLabor: false,
+        workerId: '',
+        customWorkerName: '',
+        laborWorkdays: '1',
+        laborTaskName: ''
       });
     } catch (err) {
       console.error('Error saving transaction:', err);
@@ -2969,11 +3129,18 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
     if (!deletingTransaction || isDeleting) return;
     setIsDeleting(true);
     try {
+      const linkedInfo = getLinkedLaborInfo(deletingTransaction);
       if (deletingTransaction.deductedFromId) {
         await revertExpenseDeduction({
           childTransactionId: deletingTransaction.id,
           deductedFromId: deletingTransaction.deductedFromId,
           fallbackAmount: deletingTransaction.amount,
+        });
+      } else if (linkedInfo?.logId) {
+        await deleteTransactionWithLabor({
+          transactionId: deletingTransaction.id,
+          linkedLaborLogId: linkedInfo.logId,
+          alsoDeleteLaborLog: alsoDeleteLinkedLaborLog,
         });
       } else {
         await deleteTransaction(deletingTransaction.id);
@@ -3525,6 +3692,8 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
                 const isDeductedChild = Boolean(t.deductedFromId);
                 const isSelectedForMerge = selectedMergeIds.includes(t.id);
                 const canMergeRow = t.type === 'expense' && !hasDeductions;
+                const linkedLaborInfo = t.type === 'expense' ? getLinkedLaborInfo(t) : null;
+                const isLaborCat = isLaborExpenseCategory(t.category);
 
                 return (
                 <div
@@ -3540,7 +3709,7 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
                     isSelectedForMerge ? "bg-indigo-50/70" : "hover:bg-slate-50/50"
                   )}
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       {isSelectMergeMode && canMergeRow && (
                         <span className={cn("shrink-0", isSelectedForMerge ? "text-indigo-600" : "text-slate-300")}>
@@ -3556,12 +3725,28 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
                       </span>
                     </div>
                     {/* Action buttons on Mobile with touch ergonomics */}
-                    <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                    <div className="flex items-center gap-1 flex-wrap justify-end" onClick={(e) => e.stopPropagation()}>
+                      {t.type === 'expense' && (Number(t.amount) || 0) > 0 && !linkedLaborInfo && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenLinkLaborModal(t)}
+                          className={cn(
+                            "flex items-center gap-1 px-2 py-1.5 text-[11px] font-bold rounded-xl transition-colors min-h-[34px] active:scale-95 touch-manipulation",
+                            isLaborCat
+                              ? "text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200"
+                              : "text-slate-600 bg-slate-100 hover:bg-teal-50 hover:text-teal-700"
+                          )}
+                          title="Trỏ khoản chi này tới Nhân công thuê ngoài"
+                        >
+                          <UserCheck className="w-3.5 h-3.5" />
+                          <span>Gán công</span>
+                        </button>
+                      )}
                       {t.type === 'expense' && (Number(t.amount) || 0) > 0 && (
                         <button
                           type="button"
                           onClick={() => handleOpenDeductModal(t.id)}
-                          className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 rounded-xl transition-colors min-h-[36px] active:scale-95 touch-manipulation"
+                          className="flex items-center gap-1 px-2 py-1.5 text-[11px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 rounded-xl transition-colors min-h-[34px] active:scale-95 touch-manipulation"
                           title="Khấu trừ 1 phần từ khoản chi này cho chiến dịch"
                         >
                           <Scissors className="w-3.5 h-3.5" />
@@ -3570,15 +3755,18 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
                       )}
                       <button 
                         onClick={() => handleOpenEdit(t)}
-                        className="flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 rounded-xl transition-colors min-h-[36px] active:scale-95 touch-manipulation"
+                        className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 rounded-xl transition-colors min-h-[34px] active:scale-95 touch-manipulation"
                         title="Chỉnh sửa giao dịch"
                       >
                         <Edit2 className="w-3.5 h-3.5" />
                         <span>Sửa</span>
                       </button>
                       <button 
-                        onClick={() => setDeletingTransaction(t)}
-                        className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors min-w-[36px] min-h-[36px] flex items-center justify-center active:scale-95 touch-manipulation"
+                        onClick={() => {
+                          setAlsoDeleteLinkedLaborLog(true);
+                          setDeletingTransaction(t);
+                        }}
+                        className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors min-w-[34px] min-h-[34px] flex items-center justify-center active:scale-95 touch-manipulation"
                         title="Xóa giao dịch"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -3590,6 +3778,36 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
                       <p className="text-sm font-bold text-slate-900 truncate">{t.category}</p>
                       {t.description && <p className="text-xs text-slate-500 mt-0.5 break-words">{t.description}</p>}
                       <div className="flex flex-wrap items-center gap-1 mt-1">
+                        {linkedLaborInfo && (
+                          <div className="inline-flex items-center gap-1 bg-teal-50 border border-teal-200 rounded-md px-2 py-0.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onNavigateTab?.('workers');
+                              }}
+                              className="inline-flex items-center gap-1 text-[10px] font-bold text-teal-800 hover:underline"
+                              title="Xem trong mục Nhân công"
+                            >
+                              <UserCheck className="w-2.5 h-2.5 shrink-0" />
+                              <span>
+                                Nhân công: {linkedLaborInfo.workerName} · {linkedLaborInfo.workdays} công
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={unlinkingTxId === t.id}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleUnlinkLabor(t, false);
+                              }}
+                              className="text-[10px] font-bold text-teal-600 hover:text-rose-600 ml-1 pl-1 border-l border-teal-200"
+                              title="Gỡ liên kết khỏi nhân công"
+                            >
+                              {unlinkingTxId === t.id ? '...' : 'Gỡ'}
+                            </button>
+                          </div>
+                        )}
                         {hasDeductions && (
                           <button
                             type="button"
@@ -3826,6 +4044,8 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
                     const isDeductedChild = Boolean(t.deductedFromId);
                     const isSelectedForMerge = selectedMergeIds.includes(t.id);
                     const canMergeRow = t.type === 'expense' && !hasDeductions;
+                    const linkedLaborInfo = t.type === 'expense' ? getLinkedLaborInfo(t) : null;
+                    const isLaborCat = isLaborExpenseCategory(t.category);
 
                     return (
                     <React.Fragment key={t.id}>
@@ -3866,6 +4086,36 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
                         <div>
                           <p className="text-slate-800 font-medium">{t.description || '—'}</p>
                           <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                            {linkedLaborInfo && (
+                              <div className="inline-flex items-center gap-1 bg-teal-50 border border-teal-200 rounded-md px-2 py-0.5">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onNavigateTab?.('workers');
+                                  }}
+                                  className="inline-flex items-center gap-1 text-[11px] font-bold text-teal-800 hover:underline"
+                                  title="Mở trang Nhân công để xem chấm công"
+                                >
+                                  <UserCheck className="w-3 h-3 shrink-0" />
+                                  <span>
+                                    Nhân công: {linkedLaborInfo.workerName} · {linkedLaborInfo.workdays} công
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={unlinkingTxId === t.id}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleUnlinkLabor(t, false);
+                                  }}
+                                  className="text-[11px] font-bold text-teal-600 hover:text-rose-600 ml-1 pl-1 border-l border-teal-200"
+                                  title="Gỡ liên kết khỏi phần Nhân công"
+                                >
+                                  {unlinkingTxId === t.id ? '...' : 'Gỡ'}
+                                </button>
+                              </div>
+                            )}
                             {hasDeductions && (
                               <button
                                 type="button"
@@ -3933,6 +4183,22 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
                       </td>
                       <td className="px-6 py-4 text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1.5">
+                          {t.type === 'expense' && (Number(t.amount) || 0) > 0 && !linkedLaborInfo && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenLinkLaborModal(t)}
+                              className={cn(
+                                "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all",
+                                isLaborCat
+                                  ? "text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200"
+                                  : "text-slate-500 hover:text-teal-700 hover:bg-teal-50"
+                              )}
+                              title="Trỏ khoản chi này tới Nhân công thuê ngoài"
+                            >
+                              <UserCheck className="w-3.5 h-3.5" />
+                              {isLaborCat && <span>Gán công</span>}
+                            </button>
+                          )}
                           {t.type === 'expense' && (Number(t.amount) || 0) > 0 && (
                             <button
                               type="button"
@@ -3951,7 +4217,10 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
                             <Edit2 className="w-4 h-4" />
                           </button>
                           <button 
-                            onClick={() => setDeletingTransaction(t)}
+                            onClick={() => {
+                              setAlsoDeleteLinkedLaborLog(true);
+                              setDeletingTransaction(t);
+                            }}
                             className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-all"
                             title="Xóa khoản thu chi này"
                           >
@@ -4263,7 +4532,7 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
                     type="number" 
                     required
                     min="0"
-                    step="1000"
+                    step="1"
                     inputMode="numeric"
                     value={formData.amount || ''}
                     onChange={(e) => setFormData({...formData, amount: Number(e.target.value)})}
@@ -4354,6 +4623,187 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
                   </div>
                 </div>
 
+                {/* Labor Linkage (When Expense) */}
+                {formData.type === 'expense' && (() => {
+                  const editingLinkedLabor = editingTransaction ? getLinkedLaborInfo(editingTransaction) : null;
+                  if (editingLinkedLabor) {
+                    return (
+                      <div className="p-3.5 rounded-2xl bg-teal-50 border border-teal-200 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-teal-900">
+                            <UserCheck className="w-4 h-4 text-teal-700" />
+                            <span>Đang trỏ tới Nhân công</span>
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {onNavigateTab && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowModal(false);
+                                  onNavigateTab('workers');
+                                }}
+                                className="text-[11px] font-bold text-teal-800 bg-white hover:bg-teal-100 px-2 py-1 rounded-lg border border-teal-200"
+                              >
+                                Mở Nhân công
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={unlinkingTxId === editingTransaction.id}
+                              onClick={async () => {
+                                await handleUnlinkLabor(editingTransaction, false);
+                                setShowModal(false);
+                              }}
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600 bg-white hover:bg-rose-50 px-2 py-1 rounded-lg border border-rose-200"
+                            >
+                              <Unlink className="w-3 h-3" />
+                              <span>Gỡ liên kết</span>
+                            </button>
+                          </div>
+                        </div>
+                        <p className="text-xs text-teal-800 font-medium">
+                          Người làm: <strong>{editingLinkedLabor.workerName}</strong> · <strong>{editingLinkedLabor.workdays} công</strong>
+                          {editingLinkedLabor.taskName ? ` (${editingLinkedLabor.taskName})` : ''}
+                        </p>
+                        <p className="text-[11px] text-teal-700">
+                          Khi bạn sửa số tiền, ngày hoặc chiến dịch ở đây, bảng chấm công bên Nhân công sẽ tự động cập nhật theo.
+                        </p>
+                      </div>
+                    );
+                  }
+
+                  const selectedWorkerObj = formData.workerId !== '__custom__'
+                    ? hiredWorkers.find((w: any) => w.id === formData.workerId)
+                    : null;
+
+                  return (
+                    <div className={cn(
+                      "p-3.5 rounded-2xl border transition-colors space-y-3",
+                      formData.linkToLabor
+                        ? "bg-teal-50/70 border-teal-200"
+                        : "bg-slate-50/80 border-slate-200"
+                    )}>
+                      <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={formData.linkToLabor}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            const firstWorker = hiredWorkers[0];
+                            const nextWorkerId = formData.workerId || (firstWorker ? firstWorker.id : '__custom__');
+                            const workerObj = hiredWorkers.find((w: any) => w.id === nextWorkerId);
+                            let nextWorkdays = formData.laborWorkdays;
+                            if (checked && workerObj?.dailyRate > 0 && Number(formData.amount) > 0) {
+                              const est = Math.round((Number(formData.amount) / Number(workerObj.dailyRate)) * 2) / 2;
+                              if (est >= 0.5 && est <= 60) nextWorkdays = String(est);
+                            }
+                            setFormData({
+                              ...formData,
+                              linkToLabor: checked,
+                              workerId: nextWorkerId,
+                              laborWorkdays: nextWorkdays,
+                              laborTaskName: formData.laborTaskName || (isLaborExpenseCategory(formData.category) ? '' : formData.category)
+                            });
+                          }}
+                          className="mt-0.5 w-4 h-4 rounded accent-teal-600"
+                        />
+                        <div className="min-w-0">
+                          <span className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                            <Link2 className="w-3.5 h-3.5 text-teal-600" />
+                            <span>Trỏ khoản chi này tới Nhân công thuê ngoài</span>
+                          </span>
+                          <span className="block text-[11px] text-slate-500 mt-0.5">
+                            Gắn vào nhật ký chấm công trong phần Nhân công (không tạo thêm chi phí trùng lặp).
+                          </span>
+                        </div>
+                      </label>
+
+                      {formData.linkToLabor && (
+                        <div className="space-y-2.5 pt-2 border-t border-teal-200/70">
+                          <div>
+                            <label className="block text-[11px] font-bold text-teal-900 uppercase mb-1">
+                              Chọn nhân công thuê ngoài <span className="text-red-500">*</span>
+                            </label>
+                            <select
+                              value={formData.workerId}
+                              onChange={(e) => {
+                                const nextId = e.target.value;
+                                const wObj = hiredWorkers.find((w: any) => w.id === nextId);
+                                let nextWorkdays = formData.laborWorkdays;
+                                if (wObj?.dailyRate > 0 && Number(formData.amount) > 0) {
+                                  const est = Math.round((Number(formData.amount) / Number(wObj.dailyRate)) * 2) / 2;
+                                  if (est >= 0.5 && est <= 60) nextWorkdays = String(est);
+                                }
+                                setFormData({ ...formData, workerId: nextId, laborWorkdays: nextWorkdays });
+                              }}
+                              className="w-full px-3 py-2 rounded-xl border border-teal-200 bg-white text-sm font-medium outline-none focus:ring-2 focus:ring-teal-500"
+                            >
+                              {hiredWorkers.map((w: any) => (
+                                <option key={w.id} value={w.id}>
+                                  {w.name}{w.dailyRate > 0 ? ` (${formatCurrency(w.dailyRate)}/công)` : ''}
+                                </option>
+                              ))}
+                              <option value="__custom__">+ Nhập tên nhân công khác...</option>
+                            </select>
+                          </div>
+
+                          {formData.workerId === '__custom__' && (
+                            <div>
+                              <label className="block text-[11px] font-bold text-teal-900 uppercase mb-1">
+                                Tên nhân công <span className="text-red-500">*</span>
+                              </label>
+                              <input
+                                type="text"
+                                required={formData.linkToLabor && formData.workerId === '__custom__'}
+                                value={formData.customWorkerName}
+                                onChange={(e) => setFormData({ ...formData, customWorkerName: e.target.value })}
+                                placeholder="VD: Anh Tám, Chú Bảy..."
+                                className="w-full px-3 py-2 rounded-xl border border-teal-200 bg-white text-sm font-medium outline-none focus:ring-2 focus:ring-teal-500"
+                              />
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <div>
+                              <label className="block text-[11px] font-bold text-teal-900 uppercase mb-1">
+                                Số công <span className="text-red-500">*</span>
+                              </label>
+                              <input
+                                type="number"
+                                min="0.1"
+                                step="any"
+                                required={formData.linkToLabor}
+                                value={formData.laborWorkdays}
+                                onChange={(e) => setFormData({ ...formData, laborWorkdays: e.target.value })}
+                                className="w-full px-3 py-2 rounded-xl border border-teal-200 bg-white text-sm font-bold outline-none focus:ring-2 focus:ring-teal-500"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-bold text-teal-900 uppercase mb-1">
+                                Công việc
+                              </label>
+                              <input
+                                type="text"
+                                value={formData.laborTaskName}
+                                onChange={(e) => setFormData({ ...formData, laborTaskName: e.target.value })}
+                                placeholder="VD: Đóng bịch, Thu hái..."
+                                className="w-full px-3 py-2 rounded-xl border border-teal-200 bg-white text-sm font-medium outline-none focus:ring-2 focus:ring-teal-500"
+                              />
+                            </div>
+                          </div>
+
+                          {Number(formData.amount) > 0 && Number(formData.laborWorkdays) > 0 && (
+                            <p className="text-[11px] text-teal-800 font-semibold">
+                              Đơn giá quy đổi: {formatCurrency(Math.round(Number(formData.amount) / Number(formData.laborWorkdays)))} / công
+                              {selectedWorkerObj?.dailyRate > 0 ? ` (Định mức nhân công: ${formatCurrency(selectedWorkerObj.dailyRate)}/công)` : ''}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
                 <div>
                   <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">Mô tả chi tiết</label>
                   <input 
@@ -4402,6 +4852,7 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
                       onClick={() => {
                         const toDelete = editingTransaction;
                         setShowModal(false);
+                        setAlsoDeleteLinkedLaborLog(true);
                         setDeletingTransaction(toDelete);
                       }}
                       className="text-red-500 hover:text-red-700 text-xs font-bold inline-flex items-center gap-1.5 py-1 px-3 rounded-lg hover:bg-red-50 transition-colors"
@@ -4447,6 +4898,23 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
                   Đây là khoản chi khấu trừ từ khoản <strong>{deletingTransaction.deductedFromCategory || 'trước đó'}</strong>. Khi xóa, số tiền <strong>{formatCurrency(deletingTransaction.amount)}</strong> sẽ được hoàn trả lại vào khoản chi gốc.
                 </div>
               )}
+              {(() => {
+                const linkedInfo = getLinkedLaborInfo(deletingTransaction);
+                if (!linkedInfo?.logId) return null;
+                return (
+                  <label className="mb-4 p-2.5 rounded-xl bg-teal-50 border border-teal-200 text-[11px] font-semibold text-teal-900 text-left flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={alsoDeleteLinkedLaborLog}
+                      onChange={(e) => setAlsoDeleteLinkedLaborLog(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 rounded accent-teal-600 shrink-0"
+                    />
+                    <span>
+                      Xóa luôn bản ghi chấm công của <strong>{linkedInfo.workerName}</strong> ({linkedInfo.workdays} công) trong phần Nhân công
+                    </span>
+                  </label>
+                );
+              })()}
               <div className="flex gap-2">
                 <button
                   type="button"
@@ -4492,6 +4960,19 @@ const Transactions = ({ transactions, plans = [], campaigns = [] }: { transactio
         expenses={expenseTransactions}
         campaigns={campaigns}
         initialSourceTransactionId={deductModalSourceId}
+      />
+
+      {/* Modal: Trỏ khoản chi tới Nhân công */}
+      <LinkTransactionToLaborModal
+        isOpen={showLinkLaborModal}
+        onClose={() => {
+          setShowLinkLaborModal(false);
+          setLinkLaborTx(null);
+        }}
+        initialTransaction={linkLaborTx}
+        transactions={transactions}
+        workers={workers}
+        laborLogs={laborLogs}
       />
     </div>
   );
@@ -4805,7 +5286,16 @@ export default function App() {
               {activeTab === 'dashboard' && <Dashboard transactions={transactions} orders={orders} workers={workers} plans={plans} campaigns={campaigns} onNavigate={setActiveTab} />}
               {activeTab === 'campaigns' && <Campaigns campaigns={campaigns} plans={plans} transactions={transactions} laborLogs={laborLogs} onNavigateTab={setActiveTab} />}
               {activeTab === 'plans' && <Plans plans={plans} campaigns={campaigns} />}
-              {activeTab === 'transactions' && <Transactions transactions={transactions} plans={plans} campaigns={campaigns} />}
+              {activeTab === 'transactions' && (
+                <Transactions
+                  transactions={transactions}
+                  plans={plans}
+                  campaigns={campaigns}
+                  workers={workers}
+                  laborLogs={laborLogs}
+                  onNavigateTab={setActiveTab}
+                />
+              )}
               {activeTab === 'orders' && <Orders orders={orders} />}
               {activeTab === 'workers' && (
                 <LaborManager

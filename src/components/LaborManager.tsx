@@ -27,10 +27,12 @@ import {
   updateWorker,
   deleteWorker,
   addLaborLog,
+  updateLaborLog,
   deleteLaborLog
 } from '../services/firestore';
 import { cn, formatCurrency } from '../lib/utils';
 import { formatLunarShort, formatLunarFull, parseLocalInputDate } from '../lib/lunar';
+import { LinkTransactionToLaborModal } from './LinkTransactionToLaborModal';
 
 interface LaborManagerProps {
   workers: Worker[];
@@ -91,6 +93,7 @@ export const LaborManager: React.FC<LaborManagerProps> = ({
   workers = [],
   laborLogs = [],
   campaigns = [],
+  transactions = [],
   onNavigateTab
 }) => {
   const [subTab, setSubTab] = useState<'logs' | 'norms' | 'workers'>('logs');
@@ -121,6 +124,8 @@ export const LaborManager: React.FC<LaborManagerProps> = ({
 
   // Modals
   const [showLogModal, setShowLogModal] = useState(false);
+  const [editingLog, setEditingLog] = useState<LaborLog | null>(null);
+  const [showLinkTxModal, setShowLinkTxModal] = useState(false);
   const [showWorkerModal, setShowWorkerModal] = useState(false);
   const [editingWorker, setEditingWorker] = useState<Worker | null>(null);
   const [deletingLog, setDeletingLog] = useState<LaborLog | null>(null);
@@ -128,6 +133,19 @@ export const LaborManager: React.FC<LaborManagerProps> = ({
   const [deletingWorkerTarget, setDeletingWorkerTarget] = useState<Worker | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const unlinkedLaborExpensesCount = useMemo(() => {
+    const linkedIds = new Set<string>();
+    laborLogs.forEach((l) => {
+      if (l.linkedTransactionId) linkedIds.add(l.linkedTransactionId);
+    });
+    return transactions.filter((t) => {
+      if (t.type !== 'expense' || (Number(t.amount) || 0) <= 0) return false;
+      if (t.linkedLaborLogId || linkedIds.has(t.id)) return false;
+      const cat = (t.category || '').toLowerCase();
+      return cat.includes('nhân công') || cat.includes('lương') || cat.includes('thuê công') || cat.includes('trả công');
+    }).length;
+  }, [transactions, laborLogs]);
 
   // Worker Form
   const [workerForm, setWorkerForm] = useState({
@@ -361,6 +379,7 @@ export const LaborManager: React.FC<LaborManagerProps> = ({
   // Open Log Modal helpers
   const openLogModal = (defaultType: WorkerType = 'hired') => {
     setFormError(null);
+    setEditingLog(null);
     const matchingWorkers = defaultType === 'family' ? familyWorkers : hiredWorkers;
     const firstActive = matchingWorkers.find((w) => w.status === 'active') || matchingWorkers[0];
     const defaultRate = firstActive?.dailyRate && firstActive.dailyRate > 0 ? firstActive.dailyRate : 250000;
@@ -386,6 +405,51 @@ export const LaborManager: React.FC<LaborManagerProps> = ({
     setShowLogModal(true);
   };
 
+  const openEditLogModal = (log: LaborLog) => {
+    setFormError(null);
+    setEditingLog(log);
+
+    const logType: WorkerType = log.workerType === 'family' ? 'family' : 'hired';
+    const d = toDateObj(log.date);
+    const matchedWorker = log.workerId
+      ? normalizedWorkers.find((w) => w.id === log.workerId && w.workerType === logType)
+      : normalizedWorkers.find(
+          (w) =>
+            w.workerType === logType &&
+            w.name.trim().toLowerCase() === (log.workerName || '').trim().toLowerCase()
+        );
+    const useWorkerId =
+      matchedWorker && matchedWorker.name.trim().toLowerCase() === (log.workerName || '').trim().toLowerCase()
+        ? matchedWorker.id
+        : '';
+
+    const days = Number(log.workdays) || 1;
+    const rate = logType === 'hired' ? Number(log.dailyRate) || (days > 0 ? Math.round((Number(log.totalCost) || 0) / days) : 0) : 0;
+    const cost = logType === 'hired' ? Number(log.totalCost) || 0 : 0;
+    const isCustom =
+      logType === 'hired' &&
+      (Boolean(log.linkedTransactionId) || Math.round(days * rate) !== Math.round(cost));
+
+    setLogForm({
+      workerType: logType,
+      workerId: useWorkerId,
+      customWorkerName: useWorkerId ? '' : log.workerName || '',
+      date: format(d, 'yyyy-MM-dd'),
+      workdays: String(days),
+      hours: log.hours !== undefined && log.hours !== null ? String(log.hours) : String(Math.round(days * 8 * 10) / 10),
+      dailyRate: String(rate),
+      totalCost: String(cost),
+      isCustomCost: isCustom,
+      taskName: log.taskName || '',
+      quantityDone: log.quantityDone !== undefined && log.quantityDone !== null ? String(log.quantityDone) : '',
+      quantityUnit: log.quantityUnit || 'bịch',
+      campaignId: log.campaignId || '',
+      recordExpense: logType === 'hired' ? Boolean(log.linkedTransactionId || log.recordExpense) : false,
+      notes: log.notes || ''
+    });
+    setShowLogModal(true);
+  };
+
   const handleSwitchLogType = (nextType: WorkerType) => {
     const matchingWorkers = nextType === 'family' ? familyWorkers : hiredWorkers;
     const firstActive = matchingWorkers.find((w) => w.status === 'active') || matchingWorkers[0];
@@ -400,11 +464,15 @@ export const LaborManager: React.FC<LaborManagerProps> = ({
     setLogForm((prev) => ({
       ...prev,
       workerType: nextType,
-      workerId: firstActive ? firstActive.id : '',
-      customWorkerName: nextType === 'family' && !firstActive ? 'Tôi (Chủ trại)' : '',
+      workerId: editingLog && !prev.workerId ? '' : firstActive ? firstActive.id : '',
+      customWorkerName:
+        editingLog && prev.customWorkerName
+          ? prev.customWorkerName
+          : nextType === 'family' && !firstActive
+            ? 'Tôi (Chủ trại)'
+            : '',
       dailyRate: String(rate),
-      totalCost: nextType === 'hired' ? String(Math.round(days * rate)) : '0',
-      isCustomCost: false,
+      totalCost: nextType === 'hired' ? (prev.isCustomCost ? prev.totalCost : String(Math.round(days * rate))) : '0',
       recordExpense: nextType === 'hired'
     }));
   };
@@ -412,7 +480,12 @@ export const LaborManager: React.FC<LaborManagerProps> = ({
   const handleSelectLogWorker = (workerId: string) => {
     const found = normalizedWorkers.find((w) => w.id === workerId);
     if (!found) {
-      setLogForm((prev) => ({ ...prev, workerId: '' }));
+      const prevWorker = normalizedWorkers.find((w) => w.id === logForm.workerId);
+      setLogForm((prev) => ({
+        ...prev,
+        workerId: '',
+        customWorkerName: prev.customWorkerName || prevWorker?.name || ''
+      }));
       return;
     }
     const rate = found.workerType === 'hired' ? Number(found.dailyRate) || Number(logForm.dailyRate) || 250000 : 0;
@@ -475,7 +548,7 @@ export const LaborManager: React.FC<LaborManagerProps> = ({
 
     setIsSubmitting(true);
     try {
-      await addLaborLog({
+      const payload = {
         workerId: selectedWorker ? selectedWorker.id : null,
         workerName,
         workerType: logForm.workerType,
@@ -491,7 +564,17 @@ export const LaborManager: React.FC<LaborManagerProps> = ({
         campaignName: selectedCampaign ? selectedCampaign.name : null,
         recordExpense: isHired && logForm.recordExpense && totalCost > 0,
         notes: logForm.notes.trim() || null
-      });
+      };
+
+      if (editingLog) {
+        await updateLaborLog({
+          logId: editingLog.id,
+          ...payload
+        });
+      } else {
+        await addLaborLog(payload);
+      }
+      setEditingLog(null);
       setShowLogModal(false);
     } catch (err: any) {
       setFormError(err?.message || 'Không thể lưu chấm công. Vui lòng thử lại.');
@@ -642,7 +725,17 @@ export const LaborManager: React.FC<LaborManagerProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowLinkTxModal(true)}
+            className="flex items-center justify-center gap-1.5 px-3.5 py-2.5 bg-white border border-slate-200 text-slate-700 rounded-xl text-xs md:text-sm font-semibold hover:bg-slate-50 transition-colors min-h-[44px] whitespace-nowrap shrink-0"
+          >
+            <Receipt className="w-4 h-4 text-rose-600" />
+            <span>
+              Lấy từ Thu Chi{unlinkedLaborExpensesCount > 0 ? ` (${unlinkedLaborExpensesCount})` : ''}
+            </span>
+          </button>
           <button
             type="button"
             onClick={() => openAddWorkerModal('hired')}
@@ -968,17 +1061,27 @@ export const LaborManager: React.FC<LaborManagerProps> = ({
                           )}
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAlsoDeleteLinkedTx(Boolean(log.linkedTransactionId));
-                            setDeletingLog(log);
-                          }}
-                          className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors min-w-[40px] min-h-[40px] flex items-center justify-center"
-                          title="Xóa bản ghi chấm công"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openEditLogModal(log)}
+                            className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-xl transition-colors min-w-[40px] min-h-[40px] flex items-center justify-center"
+                            title="Chỉnh sửa bản ghi chấm công"
+                          >
+                            <Edit2 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAlsoDeleteLinkedTx(Boolean(log.linkedTransactionId));
+                              setDeletingLog(log);
+                            }}
+                            className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors min-w-[40px] min-h-[40px] flex items-center justify-center"
+                            title="Xóa bản ghi chấm công"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );
@@ -1013,8 +1116,8 @@ export const LaborManager: React.FC<LaborManagerProps> = ({
                 </label>
                 <input
                   type="number"
-                  step="0.5"
-                  min="0.5"
+                  step="any"
+                  min="0.1"
                   value={normConfig.targetDaysPer1000Bags}
                   onChange={(e) =>
                     setNormConfig((prev) => ({
@@ -1468,10 +1571,15 @@ export const LaborManager: React.FC<LaborManagerProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
           <div className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-lg p-5 sm:p-6 shadow-2xl border border-slate-200 max-h-[92vh] overflow-y-auto space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="text-lg font-bold text-slate-900">Chấm công & Ghi định mức</h3>
+              <h3 className="text-lg font-bold text-slate-900">
+                {editingLog ? 'Chỉnh sửa bản ghi chấm công' : 'Chấm công & Ghi định mức'}
+              </h3>
               <button
                 type="button"
-                onClick={() => setShowLogModal(false)}
+                onClick={() => {
+                  setEditingLog(null);
+                  setShowLogModal(false);
+                }}
                 className="p-2 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-700 min-w-[40px] min-h-[40px] flex items-center justify-center"
               >
                 <X className="w-5 h-5" />
@@ -1623,7 +1731,7 @@ export const LaborManager: React.FC<LaborManagerProps> = ({
                   <label className="block text-xs font-bold text-slate-700 mb-1">Số công *</label>
                   <input
                     type="number"
-                    step="0.5"
+                    step="any"
                     min="0.1"
                     max="31"
                     required
@@ -1637,7 +1745,7 @@ export const LaborManager: React.FC<LaborManagerProps> = ({
                   <label className="block text-xs font-bold text-slate-700 mb-1">Số giờ</label>
                   <input
                     type="number"
-                    step="0.5"
+                    step="any"
                     min="0"
                     value={logForm.hours}
                     onChange={(e) => setLogForm({ ...logForm, hours: e.target.value })}
@@ -1711,7 +1819,11 @@ export const LaborManager: React.FC<LaborManagerProps> = ({
                       onChange={(e) => setLogForm({ ...logForm, recordExpense: e.target.checked })}
                       className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
                     />
-                    <span>Tự động ghi vào Chi phí (Sổ Thu Chi · Hạng mục Nhân công)</span>
+                    <span>
+                      {editingLog?.linkedTransactionId
+                        ? 'Đồng bộ với khoản chi đang gắn trong Sổ Thu Chi (tắt nếu muốn gỡ liên kết)'
+                        : 'Tự động ghi vào Chi phí (Sổ Thu Chi · Hạng mục Nhân công)'}
+                    </span>
                   </label>
                 </div>
               )}
@@ -1736,7 +1848,10 @@ export const LaborManager: React.FC<LaborManagerProps> = ({
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setShowLogModal(false)}
+                  onClick={() => {
+                    setEditingLog(null);
+                    setShowLogModal(false);
+                  }}
                   className="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold hover:bg-slate-200 min-h-[44px]"
                 >
                   Hủy
@@ -1746,7 +1861,7 @@ export const LaborManager: React.FC<LaborManagerProps> = ({
                   disabled={isSubmitting}
                   className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700 disabled:opacity-50 min-h-[44px]"
                 >
-                  {isSubmitting ? 'Đang lưu...' : 'Lưu chấm công'}
+                  {isSubmitting ? 'Đang lưu...' : editingLog ? 'Cập nhật chấm công' : 'Lưu chấm công'}
                 </button>
               </div>
             </form>
@@ -1971,6 +2086,15 @@ export const LaborManager: React.FC<LaborManagerProps> = ({
           </div>
         </div>
       )}
+
+      {/* MODAL: GÁN KHOẢN CHI TỪ THU CHI VÀO NHÂN CÔNG */}
+      <LinkTransactionToLaborModal
+        isOpen={showLinkTxModal}
+        onClose={() => setShowLinkTxModal(false)}
+        transactions={transactions}
+        workers={workers}
+        laborLogs={laborLogs}
+      />
     </div>
   );
 };

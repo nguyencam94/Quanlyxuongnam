@@ -38,7 +38,12 @@ service cloud.firestore {
              (!('deductions' in data) || data.deductions is list) &&
              (!('deductedFromId' in data) || data.deductedFromId == null || data.deductedFromId is string) &&
              (!('deductedFromCategory' in data) || data.deductedFromCategory == null || data.deductedFromCategory is string) &&
-             (!('deductedFromOriginalAmount' in data) || data.deductedFromOriginalAmount == null || (data.deductedFromOriginalAmount is number && data.deductedFromOriginalAmount >= 0));
+             (!('deductedFromOriginalAmount' in data) || data.deductedFromOriginalAmount == null || (data.deductedFromOriginalAmount is number && data.deductedFromOriginalAmount >= 0)) &&
+             (!('linkedLaborLogId' in data) || data.linkedLaborLogId == null || data.linkedLaborLogId is string) &&
+             (!('workerId' in data) || data.workerId == null || data.workerId is string) &&
+             (!('workerName' in data) || data.workerName == null || data.workerName is string) &&
+             (!('laborWorkdays' in data) || data.laborWorkdays == null || (data.laborWorkdays is number && data.laborWorkdays >= 0)) &&
+             (!('laborTaskName' in data) || data.laborTaskName == null || data.laborTaskName is string);
     }
 
     function isValidOrder(data) {

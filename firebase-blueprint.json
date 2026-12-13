@@ -52,6 +52,11 @@
         "deductedFromId": { "type": "string" },
         "deductedFromCategory": { "type": "string" },
         "deductedFromOriginalAmount": { "type": "number" },
+        "linkedLaborLogId": { "type": "string" },
+        "workerId": { "type": "string" },
+        "workerName": { "type": "string" },
+        "laborWorkdays": { "type": "number" },
+        "laborTaskName": { "type": "string" },
         "createdBy": { "type": "string" }
       },
       "required": ["type", "amount", "date", "createdBy"]

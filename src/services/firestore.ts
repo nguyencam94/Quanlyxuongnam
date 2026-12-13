@@ -112,7 +112,27 @@ export const updateTransaction = async (transactionId: string, data: any) => {
       updatePayload.budgetItemId = data.budgetItemId;
     }
 
-    await updateDoc(transRef, updatePayload);
+    if (data.linkedLaborLogId) {
+      await runTransaction(db, async (transaction) => {
+        const logRef = doc(db, 'laborLogs', data.linkedLaborLogId);
+        const logSnap = await transaction.get(logRef);
+        transaction.update(transRef, updatePayload);
+        if (logSnap.exists()) {
+          const logData = logSnap.data();
+          const workdays = Number(logData.workdays) || 1;
+          const nextCost = Math.max(0, Math.round(Number(data.amount) || 0));
+          transaction.update(logRef, {
+            totalCost: nextCost,
+            dailyRate: workdays > 0 ? Math.round(nextCost / workdays) : 0,
+            date: dateVal,
+            campaignId: updatePayload.campaignId ?? null,
+            campaignName: updatePayload.campaignName ?? null,
+          });
+        }
+      });
+    } else {
+      await updateDoc(transRef, updatePayload);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `transactions/${transactionId}`);
   }
@@ -562,7 +582,11 @@ export const addLaborLog = async (data: {
   quantityUnit?: string | null;
   campaignId?: string | null;
   campaignName?: string | null;
+  planId?: string | null;
+  planTitle?: string | null;
   recordExpense?: boolean;
+  txCategory?: string | null;
+  txDescription?: string | null;
   notes?: string | null;
 }) => {
   try {
@@ -575,6 +599,8 @@ export const addLaborLog = async (data: {
     const shouldRecordExpense = isHired && Boolean(data.recordExpense) && computedCost > 0;
     const logDate = toSafeDate(data.date);
     const uid = auth.currentUser?.uid || '';
+    const cleanWorkerName = String(data.workerName || '').trim();
+    const cleanTaskName = String(data.taskName || '').trim();
 
     const batch = writeBatch(db);
     const logRef = doc(collection(db, 'laborLogs'));
@@ -586,30 +612,42 @@ export const addLaborLog = async (data: {
       const qtyPart = data.quantityDone && Number(data.quantityDone) > 0
         ? ` · ${Number(data.quantityDone).toLocaleString()} ${data.quantityUnit || 'bịch'}`
         : '';
-      const txDesc = `Công thuê ngoài: ${data.workerName.trim()} (${workdays} công · ${data.taskName.trim()}${qtyPart})`;
+      const defaultTxDesc = `Công thuê ngoài: ${cleanWorkerName} (${workdays} công · ${cleanTaskName}${qtyPart})`;
 
-      batch.set(txRef, {
+      const txPayload: any = {
         type: 'expense',
         amount: computedCost,
-        category: 'Nhân công',
-        description: txDesc,
+        category: data.txCategory?.trim() || 'Nhân công',
+        description: data.txDescription !== undefined && data.txDescription !== null ? String(data.txDescription).trim() : defaultTxDesc,
         date: Timestamp.fromDate(logDate),
         campaignId: data.campaignId || null,
         campaignName: data.campaignName || null,
+        linkedLaborLogId: logRef.id,
+        workerId: data.workerId || null,
+        workerName: cleanWorkerName,
+        laborWorkdays: workdays,
+        laborTaskName: cleanTaskName,
         createdBy: uid
-      });
+      };
+
+      if (data.planId) {
+        txPayload.planId = data.planId;
+        txPayload.planTitle = data.planTitle || '';
+      }
+
+      batch.set(txRef, txPayload);
     }
 
     const logPayload: any = {
       workerId: data.workerId || null,
-      workerName: String(data.workerName || '').trim(),
+      workerName: cleanWorkerName,
       workerType: isHired ? 'hired' : 'family',
       date: Timestamp.fromDate(logDate),
       workdays,
       hours: data.hours !== undefined && data.hours !== null && Number(data.hours) > 0 ? Number(data.hours) : null,
       dailyRate,
       totalCost: computedCost,
-      taskName: String(data.taskName || '').trim(),
+      taskName: cleanTaskName,
       quantityDone: data.quantityDone !== undefined && data.quantityDone !== null && Number(data.quantityDone) > 0 ? Number(data.quantityDone) : null,
       quantityUnit: data.quantityUnit ? String(data.quantityUnit).trim() : null,
       campaignId: data.campaignId || null,
@@ -629,6 +667,356 @@ export const addLaborLog = async (data: {
   }
 };
 
+export const linkExistingTransactionToLabor = async (params: {
+  transactionId: string;
+  workerId?: string | null;
+  workerName: string;
+  workdays: number;
+  hours?: number | null;
+  taskName: string;
+  quantityDone?: number | null;
+  quantityUnit?: string | null;
+  notes?: string | null;
+  createNewWorker?: boolean;
+  newWorkerRole?: string;
+  newWorkerDailyRate?: number;
+}) => {
+  const {
+    transactionId,
+    workerId,
+    workerName,
+    workdays,
+    hours,
+    taskName,
+    quantityDone,
+    quantityUnit,
+    notes,
+    createNewWorker,
+    newWorkerRole,
+    newWorkerDailyRate
+  } = params;
+
+  const cleanWorkerName = String(workerName || '').trim();
+  const cleanTaskName = String(taskName || '').trim();
+  if (!transactionId || !cleanWorkerName || !cleanTaskName) {
+    throw new Error('Thiếu thông tin khoản chi, nhân công hoặc công việc.');
+  }
+
+  const parsedWorkdays = Math.max(0.1, Number(workdays) || 1);
+  const uid = auth.currentUser?.uid || '';
+
+  try {
+    const newLogId = await runTransaction(db, async (transaction) => {
+      const txRef = doc(db, 'transactions', transactionId);
+      const txSnap = await transaction.get(txRef);
+      if (!txSnap.exists()) {
+        throw new Error('Không tìm thấy khoản chi trong Sổ Thu Chi.');
+      }
+
+      const txData = txSnap.data();
+      if (txData.type !== 'expense') {
+        throw new Error('Chỉ có thể gán khoản chi tiền cho nhân công.');
+      }
+
+      const amount = Math.max(0, Math.round(Number(txData.amount) || 0));
+      const dailyRate = parsedWorkdays > 0 ? Math.round(amount / parsedWorkdays) : 0;
+
+      let resolvedWorkerId: string | null = workerId || null;
+      if (!resolvedWorkerId && createNewWorker) {
+        const workerRef = doc(collection(db, 'workers'));
+        resolvedWorkerId = workerRef.id;
+        transaction.set(workerRef, {
+          name: cleanWorkerName,
+          role: (newWorkerRole || 'Nhân công thuê ngoài').trim(),
+          workerType: 'hired',
+          phone: '',
+          salary: 0,
+          dailyRate: Math.max(0, Math.round(Number(newWorkerDailyRate ?? dailyRate) || 0)),
+          notes: '',
+          status: 'active',
+          createdBy: uid
+        });
+      }
+
+      const logRef = doc(collection(db, 'laborLogs'));
+      const txDate = txData.date?.toDate ? txData.date : Timestamp.fromDate(toSafeDate(txData.date));
+
+      transaction.set(logRef, {
+        workerId: resolvedWorkerId,
+        workerName: cleanWorkerName,
+        workerType: 'hired',
+        date: txDate,
+        workdays: parsedWorkdays,
+        hours: hours !== undefined && hours !== null && Number(hours) > 0 ? Number(hours) : null,
+        dailyRate,
+        totalCost: amount,
+        taskName: cleanTaskName,
+        quantityDone: quantityDone !== undefined && quantityDone !== null && Number(quantityDone) > 0 ? Number(quantityDone) : null,
+        quantityUnit: quantityUnit ? String(quantityUnit).trim() : null,
+        campaignId: txData.campaignId || null,
+        campaignName: txData.campaignName || null,
+        recordExpense: true,
+        linkedTransactionId: transactionId,
+        notes: notes ? String(notes).trim() : (txData.description || null),
+        createdBy: uid,
+        createdAt: Timestamp.now()
+      });
+
+      transaction.update(txRef, {
+        linkedLaborLogId: logRef.id,
+        workerId: resolvedWorkerId,
+        workerName: cleanWorkerName,
+        laborWorkdays: parsedWorkdays,
+        laborTaskName: cleanTaskName
+      });
+
+      return logRef.id;
+    });
+
+    return newLogId;
+  } catch (error) {
+    if (error instanceof Error && (error.message.includes('khoản chi') || error.message.includes('nhân công'))) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, `transactions/link-labor/${transactionId}`);
+  }
+};
+
+export const unlinkTransactionFromLabor = async (params: {
+  transactionId: string;
+  laborLogId?: string | null;
+  deleteLaborLogEntry?: boolean;
+}) => {
+  const { transactionId, laborLogId, deleteLaborLogEntry } = params;
+  if (!transactionId) return;
+
+  try {
+    await runTransaction(db, async (transaction) => {
+      const txRef = doc(db, 'transactions', transactionId);
+      const txSnap = await transaction.get(txRef);
+      const txData = txSnap.exists() ? txSnap.data() : null;
+      const targetLogId = laborLogId || txData?.linkedLaborLogId || null;
+
+      let logRef: any = null;
+      let logSnap: any = null;
+      if (targetLogId) {
+        logRef = doc(db, 'laborLogs', targetLogId);
+        logSnap = await transaction.get(logRef);
+      }
+
+      if (txSnap.exists()) {
+        transaction.update(txRef, {
+          linkedLaborLogId: null,
+          workerId: null,
+          workerName: null,
+          laborWorkdays: null,
+          laborTaskName: null
+        });
+      }
+
+      if (logSnap && logSnap.exists()) {
+        if (deleteLaborLogEntry) {
+          transaction.delete(logRef);
+        } else {
+          transaction.update(logRef, {
+            linkedTransactionId: null,
+            recordExpense: false
+          });
+        }
+      }
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `transactions/unlink-labor/${transactionId}`);
+  }
+};
+
+export const deleteTransactionWithLabor = async (params: {
+  transactionId: string;
+  linkedLaborLogId?: string | null;
+  alsoDeleteLaborLog?: boolean;
+}) => {
+  const { transactionId, linkedLaborLogId, alsoDeleteLaborLog } = params;
+  if (!transactionId) return;
+
+  try {
+    await runTransaction(db, async (transaction) => {
+      const txRef = doc(db, 'transactions', transactionId);
+      const txSnap = await transaction.get(txRef);
+      const txData = txSnap.exists() ? txSnap.data() : null;
+      const targetLogId = linkedLaborLogId || txData?.linkedLaborLogId || null;
+
+      let logRef: any = null;
+      let logSnap: any = null;
+      if (targetLogId) {
+        logRef = doc(db, 'laborLogs', targetLogId);
+        logSnap = await transaction.get(logRef);
+      }
+
+      if (txSnap.exists()) {
+        transaction.delete(txRef);
+      }
+
+      if (logSnap && logSnap.exists()) {
+        if (alsoDeleteLaborLog) {
+          transaction.delete(logRef);
+        } else {
+          transaction.update(logRef, {
+            linkedTransactionId: null,
+            recordExpense: false
+          });
+        }
+      }
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `transactions/${transactionId}`);
+  }
+};
+
+export const updateLaborLog = async (data: {
+  logId: string;
+  workerId?: string | null;
+  workerName: string;
+  workerType: 'hired' | 'family';
+  date: string | Date;
+  workdays: number;
+  hours?: number | null;
+  dailyRate?: number;
+  totalCost?: number;
+  taskName: string;
+  quantityDone?: number | null;
+  quantityUnit?: string | null;
+  campaignId?: string | null;
+  campaignName?: string | null;
+  recordExpense?: boolean;
+  notes?: string | null;
+}) => {
+  const { logId } = data;
+  if (!logId) throw new Error('Thiếu mã bản ghi chấm công.');
+
+  try {
+    const isHired = data.workerType === 'hired';
+    const workdays = Math.min(31, Math.max(0.1, Number(data.workdays) || 1));
+    const dailyRate = isHired ? Math.max(0, Number(data.dailyRate) || 0) : 0;
+    const computedCost = isHired
+      ? Math.max(0, Math.round(data.totalCost !== undefined ? Number(data.totalCost) : workdays * dailyRate))
+      : 0;
+    const logDate = toSafeDate(data.date);
+    const uid = auth.currentUser?.uid || '';
+    const cleanWorkerName = String(data.workerName || '').trim().slice(0, 100);
+    const cleanTaskName = String(data.taskName || '').trim().slice(0, 200);
+    if (!cleanWorkerName || !cleanTaskName) {
+      throw new Error('Vui lòng nhập đầy đủ tên người thực hiện và công việc.');
+    }
+
+    const wantExpense = isHired && Boolean(data.recordExpense) && computedCost > 0;
+
+    await runTransaction(db, async (transaction) => {
+      const logRef = doc(db, 'laborLogs', logId);
+      const logSnap = await transaction.get(logRef);
+      if (!logSnap.exists()) {
+        throw new Error('Không tìm thấy bản ghi chấm công.');
+      }
+
+      const existingLog = logSnap.data();
+      const existingTxId: string | null = existingLog.linkedTransactionId || null;
+
+      let existingTxRef: any = null;
+      let existingTxSnap: any = null;
+      if (existingTxId) {
+        existingTxRef = doc(db, 'transactions', existingTxId);
+        existingTxSnap = await transaction.get(existingTxRef);
+      }
+
+      let nextLinkedTxId: string | null = null;
+      let nextRecordExpense = false;
+      const dateTs = Timestamp.fromDate(logDate);
+      const qtyPart = data.quantityDone && Number(data.quantityDone) > 0
+        ? ` · ${Number(data.quantityDone).toLocaleString()} ${data.quantityUnit || 'bịch'}`
+        : '';
+      const autoTxDesc = `Công thuê ngoài: ${cleanWorkerName} (${workdays} công · ${cleanTaskName}${qtyPart})`;
+
+      if (existingTxSnap && existingTxSnap.exists()) {
+        const txData = existingTxSnap.data();
+        if (wantExpense) {
+          nextLinkedTxId = existingTxId;
+          nextRecordExpense = true;
+          const txUpdate: any = {
+            amount: computedCost,
+            date: dateTs,
+            campaignId: data.campaignId || null,
+            campaignName: data.campaignName || null,
+            linkedLaborLogId: logId,
+            workerId: data.workerId || null,
+            workerName: cleanWorkerName,
+            laborWorkdays: workdays,
+            laborTaskName: cleanTaskName
+          };
+          if (typeof txData.description === 'string' && txData.description.startsWith('Công thuê ngoài:')) {
+            txUpdate.description = autoTxDesc;
+          }
+          transaction.update(existingTxRef, txUpdate);
+        } else {
+          nextLinkedTxId = null;
+          nextRecordExpense = false;
+          transaction.update(existingTxRef, {
+            linkedLaborLogId: null,
+            workerId: null,
+            workerName: null,
+            laborWorkdays: null,
+            laborTaskName: null
+          });
+        }
+      } else if (wantExpense) {
+        const newTxRef = doc(collection(db, 'transactions'));
+        nextLinkedTxId = newTxRef.id;
+        nextRecordExpense = true;
+        transaction.set(newTxRef, {
+          type: 'expense',
+          amount: computedCost,
+          category: 'Nhân công',
+          description: autoTxDesc,
+          date: dateTs,
+          campaignId: data.campaignId || null,
+          campaignName: data.campaignName || null,
+          linkedLaborLogId: logId,
+          workerId: data.workerId || null,
+          workerName: cleanWorkerName,
+          laborWorkdays: workdays,
+          laborTaskName: cleanTaskName,
+          createdBy: uid
+        });
+      }
+
+      transaction.update(logRef, {
+        workerId: data.workerId || null,
+        workerName: cleanWorkerName,
+        workerType: isHired ? 'hired' : 'family',
+        date: dateTs,
+        workdays,
+        hours: data.hours !== undefined && data.hours !== null && Number(data.hours) > 0 ? Number(data.hours) : null,
+        dailyRate,
+        totalCost: computedCost,
+        taskName: cleanTaskName,
+        quantityDone: data.quantityDone !== undefined && data.quantityDone !== null && Number(data.quantityDone) > 0 ? Number(data.quantityDone) : null,
+        quantityUnit: data.quantityUnit ? String(data.quantityUnit).trim() : null,
+        campaignId: data.campaignId || null,
+        campaignName: data.campaignName || null,
+        recordExpense: nextRecordExpense,
+        linkedTransactionId: nextLinkedTxId,
+        notes: data.notes ? String(data.notes).trim() : null
+      });
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('chấm công') || error.message.includes('người thực hiện'))
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, `laborLogs/${logId}`);
+  }
+};
+
 export const deleteLaborLog = async (params: {
   logId: string;
   linkedTransactionId?: string | null;
@@ -637,12 +1025,37 @@ export const deleteLaborLog = async (params: {
   const { logId, linkedTransactionId, alsoDeleteTransaction } = params;
   if (!logId) return;
   try {
-    const batch = writeBatch(db);
-    batch.delete(doc(db, 'laborLogs', logId));
-    if (alsoDeleteTransaction && linkedTransactionId) {
-      batch.delete(doc(db, 'transactions', linkedTransactionId));
-    }
-    await batch.commit();
+    await runTransaction(db, async (transaction) => {
+      const logRef = doc(db, 'laborLogs', logId);
+      const logSnap = await transaction.get(logRef);
+      const logData = logSnap.exists() ? logSnap.data() : null;
+      const targetTxId = linkedTransactionId || logData?.linkedTransactionId || null;
+
+      let txRef: any = null;
+      let txSnap: any = null;
+      if (targetTxId) {
+        txRef = doc(db, 'transactions', targetTxId);
+        txSnap = await transaction.get(txRef);
+      }
+
+      if (logSnap.exists()) {
+        transaction.delete(logRef);
+      }
+
+      if (txSnap && txSnap.exists()) {
+        if (alsoDeleteTransaction) {
+          transaction.delete(txRef);
+        } else {
+          transaction.update(txRef, {
+            linkedLaborLogId: null,
+            workerId: null,
+            workerName: null,
+            laborWorkdays: null,
+            laborTaskName: null
+          });
+        }
+      }
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `laborLogs/${logId}`);
   }

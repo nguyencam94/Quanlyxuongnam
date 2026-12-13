@@ -107,6 +107,11 @@ export interface Transaction {
   deductedFromId?: string | null;
   deductedFromCategory?: string | null;
   deductedFromOriginalAmount?: number | null;
+  linkedLaborLogId?: string | null;
+  workerId?: string | null;
+  workerName?: string | null;
+  laborWorkdays?: number | null;
+  laborTaskName?: string | null;
   createdBy?: string;
 }
 
