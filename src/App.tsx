@@ -36,6 +36,7 @@ import {
   subscribeLaborLogs,
   subscribePlans,
   subscribeCampaigns,
+  subscribeStrategies,
   addTransaction,
   updateTransaction,
   deleteTransaction,
@@ -117,7 +118,8 @@ import {
   Scissors,
   UserCheck,
   Link2,
-  Unlink
+  Unlink,
+  Compass
 } from 'lucide-react';
 import { CampaignBudgetManager } from './components/CampaignBudgetManager';
 import { ExtendPlanModal } from './components/ExtendPlanModal';
@@ -130,6 +132,7 @@ import { DeductExpenseModal } from './components/DeductExpenseModal';
 import { PlanProgressRing } from './components/PlanProgressRing';
 import { LaborManager } from './components/LaborManager';
 import { LinkTransactionToLaborModal } from './components/LinkTransactionToLaborModal';
+import { StrategyCenter } from './components/StrategyCenter';
 import {
   convertSolarToLunar,
   formatLunarShort,
@@ -139,7 +142,7 @@ import {
 } from './lib/lunar';
 
 // --- Types ---
-type Tab = 'dashboard' | 'campaigns' | 'plans' | 'transactions' | 'orders' | 'workers';
+type Tab = 'dashboard' | 'campaigns' | 'plans' | 'transactions' | 'orders' | 'workers' | 'strategy';
 
 // --- Components ---
 
@@ -2338,6 +2341,7 @@ const Sidebar = ({ activeTab, setActiveTab, user }: { activeTab: Tab, setActiveT
     { id: 'dashboard', label: 'Tổng quan', icon: LayoutDashboard },
     { id: 'orders', label: 'Đơn hàng', icon: ShoppingCart },
     { id: 'workers', label: 'Nhân công', icon: Users },
+    { id: 'strategy', label: 'Chiến lược', icon: Compass },
   ];
 
   return (
@@ -2354,7 +2358,7 @@ const Sidebar = ({ activeTab, setActiveTab, user }: { activeTab: Tab, setActiveT
         </h1>
       </div>
       
-      <nav className="flex-1 px-4 py-4 space-y-1">
+      <nav className="flex-1 px-4 py-4 space-y-1 overflow-y-auto">
         {menuItems.map((item) => (
           <button
             key={item.id}
@@ -5174,6 +5178,7 @@ export default function App() {
   const [laborLogs, setLaborLogs] = useState<any[]>([]);
   const [plans, setPlans] = useState<any[]>([]);
   const [campaigns, setCampaigns] = useState<any[]>([]);
+  const [strategies, setStrategies] = useState<any[]>([]);
 
   useEffect(() => {
     const unsubscribeAuth = onAuthStateChanged(auth, (currentUser) => {
@@ -5193,6 +5198,7 @@ export default function App() {
     const unsubL = subscribeLaborLogs(setLaborLogs);
     const unsubP = subscribePlans(setPlans);
     const unsubC = subscribeCampaigns(setCampaigns);
+    const unsubS = subscribeStrategies(setStrategies);
 
     return () => {
       unsubT();
@@ -5201,6 +5207,7 @@ export default function App() {
       unsubL();
       unsubP();
       unsubC();
+      unsubS();
     };
   }, [user]);
 
@@ -5306,13 +5313,22 @@ export default function App() {
                   onNavigateTab={setActiveTab}
                 />
               )}
+              {activeTab === 'strategy' && (
+                <StrategyCenter
+                  strategies={strategies}
+                  transactions={transactions}
+                  campaigns={campaigns}
+                  laborLogs={laborLogs}
+                  onNavigateTab={setActiveTab}
+                />
+              )}
             </motion.div>
           </AnimatePresence>
         </div>
       </main>
 
       {/* Mobile Bottom Tab Bar */}
-      <div className="flex md:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md border-t border-slate-200/80 px-1 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom,0.5rem))] z-40 justify-around items-center shadow-[0_-4px_16px_rgba(0,0,0,0.06)] rounded-t-2xl">
+      <div className="flex md:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md border-t border-slate-200/80 px-1 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom,0.5rem))] z-40 justify-between items-center shadow-[0_-4px_16px_rgba(0,0,0,0.06)] rounded-t-2xl">
         {[
           { id: 'campaigns', label: 'Chiến dịch', icon: Sprout },
           { id: 'plans', label: 'Kế hoạch', icon: CalendarDays },
@@ -5320,6 +5336,7 @@ export default function App() {
           { id: 'dashboard', label: 'Tổng quan', icon: LayoutDashboard },
           { id: 'orders', label: 'Đơn hàng', icon: ShoppingCart },
           { id: 'workers', label: 'Nhân công', icon: Users },
+          { id: 'strategy', label: 'Chiến lược', icon: Compass },
         ].map((item) => {
           const isActive = activeTab === item.id;
           return (
@@ -5327,14 +5344,14 @@ export default function App() {
               key={item.id}
               onClick={() => setActiveTab(item.id as Tab)}
               className={cn(
-                "flex flex-col items-center gap-0.5 py-1 px-1.5 rounded-xl transition-all duration-200 text-center min-w-[48px] active:scale-95 touch-manipulation select-none",
+                "flex-1 min-w-0 flex flex-col items-center gap-0.5 py-1 px-0.5 rounded-xl transition-all duration-200 text-center active:scale-95 touch-manipulation select-none",
                 isActive 
                   ? "text-emerald-700 font-black bg-emerald-50/90 shadow-2xs" 
                   : "text-slate-500 font-semibold hover:text-slate-800"
               )}
             >
-              <item.icon className={cn("w-5 h-5 transition-transform duration-200", isActive && "scale-110 text-emerald-600")} />
-              <span className="text-[9px] tracking-tight truncate max-w-[50px]">{item.label}</span>
+              <item.icon className={cn("w-4.5 h-4.5 sm:w-5 sm:h-5 transition-transform duration-200", isActive && "scale-110 text-emerald-600")} />
+              <span className="text-[9px] tracking-tight truncate max-w-full px-0.5">{item.label}</span>
             </button>
           );
         })}

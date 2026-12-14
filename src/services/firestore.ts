@@ -1245,3 +1245,108 @@ export const deleteCampaign = async (campaignId: string) => {
     return false;
   }
 };
+
+// Strategies (Định hướng chiến lược tăng doanh thu & lợi nhuận ròng)
+export const subscribeStrategies = (callback: (data: any[]) => void) => {
+  const q = query(collection(db, 'strategies'), orderBy('sortOrder', 'asc'));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      callback(snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'strategies')
+  );
+};
+
+const sanitizeStrategyPayload = (data: any) => {
+  const validPillars = ['product_expansion', 'deep_processing', 'channel_b2b', 'cost_optimization', 'brand_d2c'];
+  const validStatuses = ['planned', 'active', 'achieved', 'paused'];
+  const validImpacts = ['high', 'medium', 'low'];
+
+  const steps = Array.isArray(data.actionSteps)
+    ? data.actionSteps.slice(0, 30).map((s: any) => ({
+        id: String(s.id || Math.random().toString(36).slice(2, 10)),
+        title: String(s.title || '').trim().slice(0, 200),
+        completed: Boolean(s.completed)
+      })).filter((s: any) => s.title.length > 0)
+    : [];
+
+  return {
+    title: String(data.title || 'Chiến lược mới').trim().slice(0, 200),
+    pillar: validPillars.includes(data.pillar) ? data.pillar : 'product_expansion',
+    impactLevel: validImpacts.includes(data.impactLevel) ? data.impactLevel : 'high',
+    timeframe: data.timeframe ? String(data.timeframe).trim().slice(0, 100) : 'Ngắn hạn (1-3 tháng)',
+    status: validStatuses.includes(data.status) ? data.status : 'planned',
+    expectedRevenueBoost: Math.max(0, Math.round(Number(data.expectedRevenueBoost) || 0)),
+    expectedProfitBoost: Math.max(0, Math.round(Number(data.expectedProfitBoost) || 0)),
+    targetMarginPercent: Math.min(100, Math.max(0, Number(data.targetMarginPercent) || 0)),
+    whyItMatters: data.whyItMatters ? String(data.whyItMatters).trim().slice(0, 2000) : '',
+    keyRisksAndMitigation: data.keyRisksAndMitigation ? String(data.keyRisksAndMitigation).trim().slice(0, 2000) : '',
+    actionSteps: steps,
+    notes: data.notes ? String(data.notes).trim().slice(0, 2000) : '',
+    sortOrder: Number.isFinite(Number(data.sortOrder)) ? Number(data.sortOrder) : 99
+  };
+};
+
+export const addStrategy = async (data: any) => {
+  try {
+    const clean = sanitizeStrategyPayload(data);
+    return await addDoc(collection(db, 'strategies'), {
+      ...clean,
+      createdBy: auth.currentUser?.uid || '',
+      createdAt: Timestamp.now(),
+      updatedAt: Timestamp.now()
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, 'strategies');
+  }
+};
+
+export const updateStrategy = async (strategyId: string, data: any) => {
+  try {
+    const strategyRef = doc(db, 'strategies', strategyId);
+    const clean = sanitizeStrategyPayload(data);
+    await updateDoc(strategyRef, {
+      ...clean,
+      updatedAt: Timestamp.now()
+    });
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `strategies/${strategyId}`);
+    return false;
+  }
+};
+
+export const deleteStrategy = async (strategyId: string) => {
+  try {
+    await deleteDoc(doc(db, 'strategies', strategyId));
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `strategies/${strategyId}`);
+    return false;
+  }
+};
+
+export const seedStrategiesBatch = async (items: any[]) => {
+  if (!Array.isArray(items) || items.length === 0) return;
+  try {
+    const batch = writeBatch(db);
+    const uid = auth.currentUser?.uid || '';
+    items.slice(0, 10).forEach((item, index) => {
+      const ref = doc(collection(db, 'strategies'));
+      const clean = sanitizeStrategyPayload({ ...item, sortOrder: item.sortOrder ?? index + 1 });
+      batch.set(ref, {
+        ...clean,
+        createdBy: uid,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now()
+      });
+    });
+    await batch.commit();
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, 'strategies/seed');
+    return false;
+  }
+};
+

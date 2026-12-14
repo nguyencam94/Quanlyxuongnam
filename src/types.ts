@@ -1,4 +1,4 @@
-export type Tab = 'dashboard' | 'campaigns' | 'plans' | 'transactions' | 'orders' | 'workers';
+export type Tab = 'dashboard' | 'campaigns' | 'plans' | 'transactions' | 'orders' | 'workers' | 'strategy';
 
 export interface Campaign {
   id: string;
@@ -162,5 +162,40 @@ export interface LaborLog {
   notes?: string | null;
   createdBy?: string;
   createdAt?: any;
+}
+
+export type StrategyPillar =
+  | 'product_expansion'
+  | 'deep_processing'
+  | 'channel_b2b'
+  | 'cost_optimization'
+  | 'brand_d2c';
+
+export type StrategyStatus = 'planned' | 'active' | 'achieved' | 'paused';
+
+export interface StrategyActionStep {
+  id: string;
+  title: string;
+  completed: boolean;
+}
+
+export interface StrategyItem {
+  id: string;
+  title: string;
+  pillar: StrategyPillar;
+  impactLevel: 'high' | 'medium' | 'low';
+  timeframe?: string;
+  status: StrategyStatus;
+  expectedRevenueBoost: number;
+  expectedProfitBoost: number;
+  targetMarginPercent: number;
+  whyItMatters: string;
+  keyRisksAndMitigation?: string;
+  actionSteps: StrategyActionStep[];
+  notes?: string;
+  sortOrder?: number;
+  createdBy?: string;
+  createdAt?: any;
+  updatedAt?: any;
 }
 

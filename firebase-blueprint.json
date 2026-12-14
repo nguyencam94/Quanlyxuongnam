@@ -218,6 +218,43 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "startDate", "status"]
+    },
+    "Strategy": {
+      "title": "Strategy",
+      "description": "Định hướng chiến lược tăng doanh thu và lợi nhuận ròng cho trang trại nấm",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "pillar": {
+          "type": "string",
+          "enum": ["product_expansion", "deep_processing", "channel_b2b", "cost_optimization", "brand_d2c"]
+        },
+        "impactLevel": { "type": "string", "enum": ["high", "medium", "low"] },
+        "timeframe": { "type": "string" },
+        "status": { "type": "string", "enum": ["planned", "active", "achieved", "paused"] },
+        "expectedRevenueBoost": { "type": "number" },
+        "expectedProfitBoost": { "type": "number" },
+        "targetMarginPercent": { "type": "number" },
+        "whyItMatters": { "type": "string" },
+        "keyRisksAndMitigation": { "type": "string" },
+        "actionSteps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "title": { "type": "string" },
+              "completed": { "type": "boolean" }
+            }
+          }
+        },
+        "notes": { "type": "string" },
+        "sortOrder": { "type": "number" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "pillar", "status"]
     }
   },
   "firestore": {
@@ -244,6 +281,10 @@
     "/campaigns/{campaignId}": {
       "schema": "Campaign",
       "description": "Bộ sưu tập chiến dịch / vụ mùa vào nấm"
+    },
+    "/strategies/{strategyId}": {
+      "schema": "Strategy",
+      "description": "Bộ sưu tập các định hướng chiến lược tăng trưởng doanh thu và lợi nhuận ròng"
     }
   }
 }
